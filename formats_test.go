@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +12,39 @@ import (
 	"datahumper/drivers_go/driverlib"
 	"datahumper/drivers_go/filters"
 )
+
+func TestTerminalAudioFallback(t *testing.T) {
+	unplayable := errors.New("unsupported by built-in decoder")
+	cases := []struct {
+		name, mime             string
+		playError              error
+		cancel, fallback, fail bool
+	}{
+		{"built-in succeeds", "audio/wav", nil, false, false, false},
+		{"built-in fails", "audio/ogg", unplayable, false, true, false},
+		{"user stops", "audio/wav", unplayable, true, false, true},
+		{"not audio", "", unplayable, false, false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			opens := 0
+			opened, err := playRecognizedTUIAudio(ctx, tc.mime, func() error {
+				if tc.cancel {
+					cancel()
+				}
+				return tc.playError
+			}, func() error {
+				opens++
+				return nil
+			})
+			if (err != nil) != tc.fail || opened != tc.fallback || (opens == 1) != tc.fallback {
+				t.Fatalf("fallback opened %d times, reported %v, error %v", opens, opened, err)
+			}
+		})
+	}
+}
 
 func TestTerminalWAVDecode(t *testing.T) {
 	wave := "RIFF\x28\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00" +

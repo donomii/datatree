@@ -825,6 +825,9 @@ Audio preview shows the MIME type and Shift-P play/stop shortcut. Start one
 in-process player for the selected audio resource; read from the local file
 or retained resource bytes. Decode and output audio without a subprocess.
 Cancel playback on Shift-P or quit, release the decoder, and report the outcome.
+If built-in playback fails for recognized audio without cancellation, open
+the system player with the original file or a temporary audio file and report
+the handoff or failure.
 
 ```
 state:

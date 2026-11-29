@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -49,39 +51,102 @@ func runTUIAudio(ctx context.Context, store *Store, node TUINode, stopped chan<-
 		close(stopped)
 		events <- result
 	}()
-	if err := playTUIAudio(ctx, store, node); err != nil {
+	if fallback, err := playTUIAudio(ctx, store, node); err != nil {
 		result.PreviewText = fmt.Sprintf("Cannot play %s: %v", node.Name, err)
+	} else if fallback {
+		result.PreviewText = "Opened " + node.Name + " in external player"
 	}
 }
 
-func playTUIAudio(ctx context.Context, store *Store, node TUINode) error {
+func playTUIAudio(ctx context.Context, store *Store, node TUINode) (bool, error) {
 	path, local := resolveLocalFilePath(store, node.Handle)
 	var source io.ReadSeeker
 	if local {
 		file, err := os.Open(path)
 		if err != nil {
-			return fmt.Errorf("opening audio: %w", err)
+			return false, fmt.Errorf("opening audio: %w", err)
 		}
 		defer file.Close()
 		source = file
 	} else {
 		data, err := store.serveChildRange(node.Handle, 0, -1)
 		if err != nil {
-			return fmt.Errorf("reading audio bytes: %w", err)
+			return false, fmt.Errorf("reading audio bytes: %w", err)
 		}
 		source = bytes.NewReader(data)
 	}
 	header, err := io.ReadAll(io.LimitReader(source, maxPreviewTextBytes))
 	if err != nil {
-		return fmt.Errorf("reading audio header: %w", err)
+		return false, fmt.Errorf("reading audio header: %w", err)
 	}
 	if _, err := source.Seek(0, io.SeekStart); err != nil {
-		return fmt.Errorf("rewinding audio: %w", err)
+		return false, fmt.Errorf("rewinding audio: %w", err)
 	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	mime := driverlib.AudioMIME(header)
+	return playRecognizedTUIAudio(ctx, mime, func() error {
+		return playTUIAudioInProcess(ctx, source, header, mime)
+	}, func() error {
+		return openTUIAudioFallback(ctx, path, source, mime)
+	})
+}
+
+func playRecognizedTUIAudio(ctx context.Context, mime string, play func() error, fallback func() error) (bool, error) {
+	switch {
+	case ctx.Err() != nil:
+		return false, ctx.Err()
+	case mime == "":
+		return false, fmt.Errorf("expected a recognized audio header")
+	}
+	builtInErr := play()
+	switch {
+	case ctx.Err() != nil:
+		return false, ctx.Err()
+	case builtInErr == nil:
+		return false, nil
+	}
+	if err := fallback(); err != nil {
+		return false, fmt.Errorf("built-in player: %v; external player: %w", builtInErr, err)
+	}
+	return true, nil
+}
+
+func openTUIAudioFallback(ctx context.Context, path string, source io.ReadSeeker, mime string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	mime := driverlib.AudioMIME(header)
+	extensions := map[string][]string{
+		"audio/wav": {".wav", ".wave"}, "audio/mpeg": {".mp3"},
+		"audio/flac": {".flac"}, "audio/ogg": {".ogg", ".oga", ".opus"},
+		"audio/mp4": {".m4a"},
+	}[mime]
+	if len(extensions) == 0 {
+		return fmt.Errorf("no external audio file type for %s", mime)
+	}
+	for _, ext := range extensions {
+		if strings.EqualFold(filepath.Ext(path), ext) {
+			_, err := launchExternalViewerPath(path)
+			return err
+		}
+	}
+	if _, err := source.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("rewinding audio for external player: %w", err)
+	}
+	data, err := io.ReadAll(source)
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
+		return fmt.Errorf("reading audio for external player: %w", err)
+	default:
+		_, err := launchExternalViewer("audio"+extensions[0], "audio", data)
+		return err
+	}
+}
+
+func playTUIAudioInProcess(ctx context.Context, source io.ReadSeeker, header []byte, mime string) error {
 	switch {
 	case mime == "audio/mp4":
 		return playTUINativeM4A(ctx, source)
@@ -92,7 +157,7 @@ func playTUIAudio(ctx context.Context, store *Store, node TUINode) error {
 		}
 		return playTUIStream(ctx, stream, tuiAudioRate)
 	default:
-		stream, format, err := decodeTUIAudio(source, mime)
+		stream, format, err := decodeTUIAudio(struct{ io.ReadSeeker }{source}, mime)
 		if err != nil {
 			return fmt.Errorf("decoding audio: %w", err)
 		}
