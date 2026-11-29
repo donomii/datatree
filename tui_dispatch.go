@@ -528,6 +528,7 @@ func handleOpenURL(state *TUIState, rawURL string, eventChan chan<- TUIEvent) {
 								Type:       "root_loaded",
 								Resources:  resources,
 								RootTarget: fetched.FinalURL,
+								PathRoot:   fetched.FinalURL,
 								DoneWorker: true,
 							}
 						}
@@ -564,6 +565,7 @@ func handleOpenURL(state *TUIState, rawURL string, eventChan chan<- TUIEvent) {
 						Type:       "root_loaded",
 						Resources:  resources,
 						RootTarget: displayTarget,
+						PathRoot:   rootDir,
 						DoneWorker: true,
 					}
 				}

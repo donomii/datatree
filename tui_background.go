@@ -130,6 +130,7 @@ func startBackgroundExpand(store *Store, node *TUINode, driverOverride string, e
 				Type:       "node_loaded",
 				NodeID:     n.ID,
 				Resources:  resources,
+				ViewDriver: drv,
 				DoneWorker: true,
 			}
 		}
@@ -355,7 +356,7 @@ func startBackgroundPreview(ctx context.Context, store *Store, node *TUINode, re
 	}(ctx, node, reqID)
 }
 
-func startBackgroundRootLoad(store *Store, eventChan chan<- TUIEvent) {
+func startBackgroundTUIPath(ctx context.Context, store *Store, target tuiStartPath, eventChan chan<- TUIEvent) {
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -369,20 +370,25 @@ func startBackgroundRootLoad(store *Store, eventChan chan<- TUIEvent) {
 			}
 		}()
 
-		resources, err := store.loadRootDriver()
+		resources, err := loadTUIPathRoot(store, target.root)
 		if err != nil {
 			eventChan <- TUIEvent{
 				Type:       "node_failed",
 				Error:      err.Error(),
 				DoneWorker: true,
 			}
-		} else {
-			eventChan <- TUIEvent{
-				Type:       "root_loaded",
-				Resources:  resources,
-				DoneWorker: true,
-			}
+			return
 		}
+		nodes := addExplicitTUIFile(store, buildTUINodesFromResources(resources, ""), target)
+		selected, err := walkTUIPath(ctx, store, nodes, target)
+		result := TUIEvent{Type: "root_loaded", PathRoot: target.root, RootTarget: target.root, PathNodes: nodes, DoneWorker: true}
+		if selected != nil {
+			result.NodeID = selected.ID
+		}
+		if err != nil {
+			result.Error = err.Error()
+		}
+		eventChan <- result
 	}()
 }
 

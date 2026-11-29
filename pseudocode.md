@@ -821,6 +821,12 @@ exit in the foreground and print the retained temporary path
 
 ## Terminal User Interface (TUI)
 
+On quit, restore the terminal and print the cursor's full tree path to stdout;
+draw the interactive screen on stderr. Escape node names individually and record
+the root, duplicate occurrences and ancestor filter choices. A startup path
+loads its root, expands ancestors in the background and selects the target.
+For an unresolved path, show the error and select the deepest match.
+
 Audio preview shows the MIME type. Use the existing o/x open action to start one
 in-process player for the selected audio resource; read from the local file
 or retained resource bytes. Decode and output audio without a subprocess.

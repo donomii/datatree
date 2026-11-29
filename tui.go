@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log"
@@ -54,26 +55,33 @@ func findNodeByID(nodes []*TUINode, id string) *TUINode {
 	return nil
 }
 
-func RunTUI(store *Store, rootTarget string) error {
+func RunTUI(store *Store, target tuiStartPath) error {
 	origLogOut := log.Writer()
 	log.SetOutput(io.Discard)
 	defer log.SetOutput(origLogOut)
 
-	term, err := initTerminal(os.Stdout)
+	var exitPath string
+	term, err := initTerminal(os.Stderr)
 	if err != nil {
 		return fmt.Errorf("failed to initialize terminal: %v", err)
 	} else {
-		defer term.Close()
+		defer func() {
+			term.Close()
+			if exitPath != "" {
+				fmt.Fprintln(os.Stdout, exitPath)
+			}
+		}()
 	}
 
-	w, h, sizeErr := getTerminalSize(int(os.Stdout.Fd()))
+	w, h, sizeErr := getTerminalSize(int(os.Stderr.Fd()))
 	if sizeErr != nil {
 		w, h = 80, 24
 	} else {
 		// size measured
 	}
 
-	state := newTUIState(store, rootTarget, w, h, term.sixel)
+	state := newTUIState(store, "Locations", w, h, term.sixel)
+	state.pathRoot = target.root
 	eventChan := make(chan TUIEvent, 128)
 
 	// Spawning background key reader
@@ -97,7 +105,9 @@ func RunTUI(store *Store, rootTarget string) error {
 	// Start initial root loading
 	state.activeWorkers++
 	state.statusMessage = "Loading root resources..."
-	startBackgroundRootLoad(store, eventChan)
+	pathCtx, cancelPath := context.WithCancel(context.Background())
+	defer cancelPath()
+	startBackgroundTUIPath(pathCtx, store, target, eventChan)
 
 	ticker := time.NewTicker(40 * time.Millisecond)
 	defer ticker.Stop()
@@ -135,7 +145,7 @@ func RunTUI(store *Store, rootTarget string) error {
 			} else {
 				// preview debounce not due
 			}
-			curW, curH, err := getTerminalSize(int(os.Stdout.Fd()))
+			curW, curH, err := getTerminalSize(int(os.Stderr.Fd()))
 			if err == nil && (curW != state.termWidth || curH != state.termHeight) {
 				state.termWidth = curW
 				state.termHeight = curH
@@ -159,6 +169,8 @@ func RunTUI(store *Store, rootTarget string) error {
 	}
 	cancelPendingPreview(state)
 	cancelPendingSearch(state)
+	cancelPath()
+	exitPath = cursorTUIPath(state)
 	if state.audioCancel != nil {
 		state.audioCancel()
 		select {
@@ -186,8 +198,17 @@ func handleTUIEvent(state *TUIState, ev TUIEvent, eventChan chan<- TUIEvent) {
 		} else {
 			// keep existing rootTarget
 		}
-		state.rootNodes = buildTUINodesFromResources(ev.Resources, "")
+		state.pathRoot = ev.PathRoot
+		if ev.PathNodes != nil {
+			state.rootNodes = ev.PathNodes
+			state.selectedID = ev.NodeID
+		} else {
+			state.rootNodes = buildTUINodesFromResources(ev.Resources, "")
+		}
 		state.statusMessage = fmt.Sprintf("Loaded %d root resources", len(state.rootNodes))
+		if ev.Error != "" {
+			state.statusMessage = ev.Error
+		}
 		state.statusTime = time.Now()
 		rebuildFlatList(state)
 		triggerPreviewLoad(state, eventChan)
@@ -196,6 +217,7 @@ func handleTUIEvent(state *TUIState, ev TUIEvent, eventChan chan<- TUIEvent) {
 		if node != nil {
 			node.Loading = false
 			node.Children = buildTUINodesFromResources(ev.Resources, node.ID)
+			node.ViewDriver = ev.ViewDriver
 			state.statusMessage = fmt.Sprintf("Expanded %s (%d items)", node.Name, len(node.Children))
 			state.statusTime = time.Now()
 		} else {
@@ -307,7 +329,7 @@ func filterTUICLIArgs(args []string) []string {
 
 func runTUIMain(args []string) {
 	remainingArgs := filterTUICLIArgs(args[1:])
-	rootDirectory, rootURL, err := resolveRootTarget(filterCLIArgs(remainingArgs))
+	target, err := prepareTUIPath(filterCLIArgs(remainingArgs))
 	if err != nil {
 		logRootDirectoryFailure(err)
 		return
@@ -320,32 +342,18 @@ func runTUIMain(args []string) {
 	} else {
 		defer store.stopDrivers()
 	}
-	store.rootDirectory = rootDirectory
-	store.rootURL = rootURL
 	savedStore, savedErr := openSavedStateStore()
 	if savedErr != nil {
 		// bookmarks disabled
 	} else {
 		store.savedState = savedStore
-		if rootURL != "" {
-			_, _ = savedStore.recordRecent(SavedEntryRequest{Label: rootURL, URL: rootURL})
-		} else if rootDirectory != "" {
-			_, _ = savedStore.recordRecent(SavedEntryRequest{Label: rootDirectory, URL: "file://" + rootDirectory, Kind: "directory"})
+		if filepath.IsAbs(target.root) {
+			_, _ = savedStore.recordRecent(SavedEntryRequest{Label: target.root, URL: "file://" + target.root, Kind: "directory"})
+		} else if target.root != "" {
+			_, _ = savedStore.recordRecent(SavedEntryRequest{Label: target.root, URL: target.root})
 		} else {
 			// default location
 		}
-	}
-
-	target := rootURL
-	if target == "" {
-		target = rootDirectory
-	} else {
-		// keep target
-	}
-	if target == "" {
-		target = "Locations"
-	} else {
-		// keep target
 	}
 
 	tuiErr := RunTUI(store, target)

@@ -7,9 +7,38 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestTUICursorPathEncoding(t *testing.T) {
+	state := newTUIState(nil, "test", 80, 24, false)
+	state.pathRoot = filepath.Join(string(filepath.Separator), "root #")
+	parent := &TUINode{ID: "parent", Name: "example.zip", ViewDriver: "zip_driver", Expanded: true}
+	first := &TUINode{ID: "first", Name: "folder/a\n #?.txt", ParentID: parent.ID}
+	second := &TUINode{ID: "second", Name: first.Name, ParentID: parent.ID}
+	parent.Children = []*TUINode{first, second}
+	state.rootNodes = []*TUINode{parent}
+	state.selectedID = second.ID
+	rebuildFlatList(state)
+	path := cursorTUIPath(state)
+	target, err := prepareTUIPath([]string{path})
+	if err != nil || strings.Contains(path, "\n") || target.root != state.pathRoot || len(target.steps) != 2 {
+		t.Fatalf("cannot round-trip %q: %+v, %v", path, target, err)
+	}
+	if target.steps[0].driver != "zip_driver" || target.steps[1].name != first.Name || target.steps[1].nth != 1 {
+		t.Fatalf("path lost filter, escaped name, or duplicate identity: %+v", target.steps)
+	}
+}
+
+func TestTUIPlainArchivePathMatching(t *testing.T) {
+	node := &TUINode{Name: "folder/note.txt"}
+	match, count := matchTUIPathStep([]*TUINode{node}, tuiPlainSteps("folder/note.txt", "/"), true)
+	if match != node || count != 2 {
+		t.Fatalf("archive member did not match the two path components: %v, %d", match, count)
+	}
+}
 
 func TestTUIAudioUsesExistingOpenKeys(t *testing.T) {
 	for _, tc := range []struct {

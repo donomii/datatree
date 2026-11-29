@@ -55,6 +55,7 @@ type TUINode struct {
 	Error             string
 	ParentID          string
 	Children          []*TUINode
+	ViewDriver        string
 	IsLeaf            bool
 	Bookmarked        bool
 	PreSearchExpanded bool
@@ -78,6 +79,9 @@ type TUIEvent struct {
 	Scanned     int
 	DoneWorker  bool
 	RootTarget  string
+	PathRoot    string
+	PathNodes   []*TUINode
+	ViewDriver  string
 	BookmarkID  string
 	Bookmarked  bool
 }
@@ -85,6 +89,7 @@ type TUIEvent struct {
 type TUIState struct {
 	store            *Store
 	rootTarget       string
+	pathRoot         string
 	rootNodes        []*TUINode
 	flatList         []*TUINode
 	selectedID       string

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -82,6 +83,10 @@ func checkTUIIntegration(_ *Store, fixtureDir string) error {
 		// Invariant holds
 	}
 
+	if err := checkTUICursorPath(fixtureDir, targetNode); err != nil {
+		return err
+	}
+
 	// 5. Test speedsearch on non-visible items:
 	// First collapse targetNode so its children (e.g. inner.txt) become non-visible.
 	targetNode.Expanded = false
@@ -158,5 +163,33 @@ func checkTUIIntegration(_ *Store, fixtureDir string) error {
 		// screen rendering verified
 	}
 
+	return nil
+}
+
+func checkTUICursorPath(fixtureDir string, archive *TUINode) error {
+	child := matchTUINode(archive.Children, "inner.txt", 0)
+	if child == nil {
+		return fmt.Errorf("dt path fixture missing inner.txt")
+	}
+	state := newTUIState(nil, fixtureDir, 80, 24, false)
+	state.pathRoot = fixtureDir
+	state.rootNodes = []*TUINode{archive}
+	state.selectedID = child.ID
+	rebuildFlatList(state)
+	start, err := prepareTUIPath([]string{cursorTUIPath(state)})
+	if err != nil {
+		return err
+	}
+	store := NewStore()
+	defer store.stopDrivers()
+	resources, err := loadTUIPathRoot(store, start.root)
+	if err != nil {
+		return err
+	}
+	roots := buildTUINodesFromResources(resources, "")
+	node, err := walkTUIPath(context.Background(), store, roots, start)
+	if err != nil || node == nil || node.Name != child.Name || node.ParentID == "" {
+		return fmt.Errorf("dt path did not restore the archive child: %v", err)
+	}
 	return nil
 }
