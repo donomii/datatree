@@ -43,6 +43,8 @@ The selector explains each filter. Names are case insensitive for extension dete
 | Image, PDF | Existing browser preview plus supported dimensions/PDF metadata and links. |
 | Diff | Unified diff hunks and lines. |
 
+The terminal also plays PCM WAV, MP3, native FLAC, Ogg Vorbis and mono/stereo Ogg Opus, plus M4A on macOS. Press Shift-P to play or stop; no external player is used.
+
 All readers use complete document bytes in memory, as the existing ZIP and JSON readers do. Parsing failure produces a visible error and retains original input. Unsupported/proprietary formats still have original bytes, download, paged preview and selectable filters; this catalog does not claim a structured parser for every format. Binary property lists, legacy Office compound files, 7z/RAR and schema-dependent formats need additional readers.
 
 ## Shared catalog and containers

@@ -822,9 +822,9 @@ exit in the foreground and print the retained temporary path
 ## Terminal User Interface (TUI)
 
 Audio preview shows the MIME type and Shift-P play/stop shortcut. Start one
-background player for the selected audio resource; use the local path or
-write nested audio to a temporary file. Cancel playback on Shift-P or quit,
-remove temporary audio after the player exits, and report the outcome.
+in-process player for the selected audio resource; read from the local file
+or retained resource bytes. Decode and output audio without a subprocess.
+Cancel playback on Shift-P or quit, release the decoder, and report the outcome.
 
 ```
 state:

@@ -11,6 +11,21 @@ import (
 	"datahumper/drivers_go/filters"
 )
 
+func TestTerminalWAVDecode(t *testing.T) {
+	wave := "RIFF\x28\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00" +
+		"\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x04\x00\x00\x00\x00\x40\x00\xc0"
+	stream, format, err := decodeTUIAudio(strings.NewReader(wave), "audio/wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	var samples [2][2]float64
+	n, _ := stream.Stream(samples[:])
+	if n != 2 || format.SampleRate != 8000 || samples[0][0] < 0.49 || samples[1][0] > -0.49 || samples[0][0] != samples[0][1] {
+		t.Fatalf("unexpected decoded WAV: %d frames at %d Hz: %v", n, format.SampleRate, samples)
+	}
+}
+
 func TestAudioDetectionAndFilter(t *testing.T) {
 	oggPage := "OggS\x00" + strings.Repeat("\x00", 21) + "\x01\x08"
 	tests := []struct{ name, raw, mime, kind string }{

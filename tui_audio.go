@@ -1,14 +1,21 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
-	"os/exec"
-	"strings"
+	"sync"
 	"time"
 
 	"datahumper/drivers_go/driverlib"
+	"github.com/gopxl/beep/v2"
+	"github.com/gopxl/beep/v2/flac"
+	"github.com/gopxl/beep/v2/mp3"
+	"github.com/gopxl/beep/v2/speaker"
+	"github.com/gopxl/beep/v2/vorbis"
+	"github.com/gopxl/beep/v2/wav"
 )
 
 func toggleTUIAudio(state *TUIState, events chan<- TUIEvent) {
@@ -49,48 +56,115 @@ func runTUIAudio(ctx context.Context, store *Store, node TUINode, stopped chan<-
 
 func playTUIAudio(ctx context.Context, store *Store, node TUINode) error {
 	path, local := resolveLocalFilePath(store, node.Handle)
-	var data []byte
-	var err error
+	var source io.ReadSeeker
 	if local {
-		data, err = readFileCancellable(ctx, path, maxPreviewTextBytes)
-	} else {
-		data, err = store.serveChildRange(node.Handle, 0, -1)
-	}
-	mime := driverlib.AudioMIME(data)
-	ext := map[string]string{"audio/wav": ".wav", "audio/mpeg": ".mp3", "audio/flac": ".flac", "audio/ogg": ".ogg", "audio/mp4": ".m4a"}[mime]
-	switch {
-	case ctx.Err() != nil:
-		return ctx.Err()
-	case err != nil:
-		return fmt.Errorf("reading audio bytes: %w", err)
-	case ext == "":
-		return fmt.Errorf("expected a recognized audio header")
-	case !local:
-		file, err := os.CreateTemp("", "datatree-audio-*"+ext)
+		file, err := os.Open(path)
 		if err != nil {
-			return fmt.Errorf("creating audio file: %w", err)
+			return fmt.Errorf("opening audio: %w", err)
 		}
-		path = file.Name()
-		defer os.Remove(path)
-		_, writeErr := file.Write(data)
-		closeErr := file.Close()
-		switch {
-		case writeErr != nil:
-			return fmt.Errorf("writing audio file: %w", writeErr)
-		case closeErr != nil:
-			return fmt.Errorf("closing audio file: %w", closeErr)
-		}
-	}
-	var player *exec.Cmd
-	if native, err := exec.LookPath("/usr/bin/afplay"); err == nil && mime != "audio/ogg" {
-		player = exec.CommandContext(ctx, native, path)
-	} else if ffplay, err := exec.LookPath("ffplay"); err == nil {
-		player = exec.CommandContext(ctx, ffplay, "-loglevel", "error", "-nodisp", "-autoexit", "-protocol_whitelist", "file", "-i", path)
+		defer file.Close()
+		source = file
 	} else {
-		return fmt.Errorf("no player for %s; install FFmpeg with ffplay", mime)
+		data, err := store.serveChildRange(node.Handle, 0, -1)
+		if err != nil {
+			return fmt.Errorf("reading audio bytes: %w", err)
+		}
+		source = bytes.NewReader(data)
 	}
-	if output, err := player.CombinedOutput(); err != nil {
-		return fmt.Errorf("%s failed: %w %s", player.Path, err, strings.TrimSpace(string(output)))
+	header, err := io.ReadAll(io.LimitReader(source, maxPreviewTextBytes))
+	if err != nil {
+		return fmt.Errorf("reading audio header: %w", err)
 	}
-	return nil
+	if _, err := source.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("rewinding audio: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	mime := driverlib.AudioMIME(header)
+	switch {
+	case mime == "audio/mp4":
+		return playTUINativeM4A(ctx, source)
+	case mime == "audio/ogg" && len(header) >= 28 && bytes.HasPrefix(header[min(len(header), 27+int(header[26])):], []byte("OpusHead")):
+		stream, err := decodeTUIOpus(source)
+		if err != nil {
+			return fmt.Errorf("decoding Opus: %w", err)
+		}
+		return playTUIStream(ctx, stream, tuiAudioRate)
+	default:
+		stream, format, err := decodeTUIAudio(source, mime)
+		if err != nil {
+			return fmt.Errorf("decoding audio: %w", err)
+		}
+		defer stream.Close()
+		return playTUIStream(ctx, stream, format.SampleRate)
+	}
+}
+
+func decodeTUIAudio(source io.Reader, mime string) (beep.StreamCloser, beep.Format, error) {
+	switch mime {
+	case "audio/wav":
+		return wav.Decode(source)
+	case "audio/flac":
+		return flac.Decode(source)
+	case "audio/mpeg":
+		return mp3.Decode(io.NopCloser(source))
+	case "audio/ogg":
+		return vorbis.Decode(io.NopCloser(source))
+	default:
+		return nil, beep.Format{}, fmt.Errorf("expected WAV, MP3, FLAC, or Ogg Vorbis audio")
+	}
+}
+
+const tuiAudioRate = beep.SampleRate(48000)
+const tuiAudioBuffer = 40 * time.Millisecond
+
+var initTUISpeaker = sync.OnceValue(func() error {
+	return speaker.Init(tuiAudioRate, tuiAudioRate.N(tuiAudioBuffer))
+})
+
+func playTUIStream(ctx context.Context, stream beep.Streamer, rate beep.SampleRate) error {
+	if rate <= 0 {
+		return fmt.Errorf("invalid audio sample rate %d", rate)
+	} else if err := initTUISpeaker(); err != nil {
+		return fmt.Errorf("opening audio output: %w", err)
+	}
+	guard := &tuiAudioStream{Streamer: stream}
+	done := make(chan struct{})
+	speaker.Play(beep.Seq(beep.Resample(4, rate, tuiAudioRate, guard), beep.Callback(func() { close(done) })))
+	defer speaker.Clear()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-done:
+		timer := time.NewTimer(tuiAudioBuffer)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return guard.Err()
+		}
+	}
+}
+
+type tuiAudioStream struct {
+	beep.Streamer
+	failure error
+}
+
+func (s *tuiAudioStream) Stream(samples [][2]float64) (n int, ok bool) {
+	defer func() {
+		if failure := recover(); failure != nil {
+			s.failure = fmt.Errorf("audio decoder failed: %v", failure)
+		}
+	}()
+	return s.Streamer.Stream(samples)
+}
+
+func (s *tuiAudioStream) Err() error {
+	if s.failure != nil {
+		return s.failure
+	}
+	return s.Streamer.Err()
 }
