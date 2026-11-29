@@ -20,8 +20,7 @@ import (
 	"github.com/gopxl/beep/v2/wav"
 )
 
-func toggleTUIAudio(state *TUIState, events chan<- TUIEvent) {
-	node := getSelectedNode(state)
+func toggleTUIAudio(state *TUIState, node *TUINode, events chan<- TUIEvent) {
 	switch {
 	case state.audioCancel != nil:
 		state.audioCancel()
@@ -33,7 +32,7 @@ func toggleTUIAudio(state *TUIState, events chan<- TUIEvent) {
 		state.audioCancel = cancel
 		stopped := make(chan struct{})
 		state.audioStopped = stopped
-		state.statusMessage = "Playing " + node.Name + " (P: stop)"
+		state.statusMessage = "Playing " + node.Name + " (o/x on audio: stop)"
 		go runTUIAudio(ctx, state.store, *node, stopped, events)
 	}
 	state.statusTime = time.Now()

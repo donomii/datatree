@@ -11,6 +11,34 @@ import (
 	"testing"
 )
 
+func TestTUIAudioUsesExistingOpenKeys(t *testing.T) {
+	for _, tc := range []struct {
+		key     rune
+		kind    string
+		preview bool
+		stops   bool
+	}{
+		{'o', "audio", false, true},
+		{'x', "file", true, true},
+		{'P', "audio", false, false},
+	} {
+		state := newTUIState(NewStore(), "test", 80, 24, false)
+		state.rootNodes = buildTUINodesFromResources([]Resource{{Name: "sample", Kind: tc.kind, Handle: "audio-test"}}, "")
+		rebuildFlatList(state)
+		if tc.preview {
+			state.previewFocused = true
+			state.previewNodeID = state.rootNodes[0].ID
+			state.previewKind = "audio"
+		}
+		stopped := false
+		state.audioCancel = func() { stopped = true }
+		handleNormalModeKey(state, TUIKey{Type: KeyRune, Rune: tc.key}, make(chan TUIEvent, 1))
+		if stopped != tc.stops {
+			t.Errorf("key %q stopped audio: got %v, want %v", tc.key, stopped, tc.stops)
+		}
+	}
+}
+
 func TestTUINodeBuildingAndCursorStability(t *testing.T) {
 	resources := []Resource{
 		{Name: "folder1", Kind: "directory", Size: 1000, Handle: "hdl-f1"},

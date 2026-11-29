@@ -285,9 +285,7 @@ func handlePreviewFocusedKey(state *TUIState, key TUIKey, eventChan chan<- TUIEv
 			state.statusMessage = "Tree pane focused"
 			state.statusTime = time.Now()
 		case 'o', 'x':
-			handleExternalViewer(state, eventChan)
-		case 'P':
-			toggleTUIAudio(state, eventChan)
+			handleOpenSelected(state, eventChan)
 		case 'v', 'p':
 			state.previewFocused = false
 			state.previewPane = false
@@ -398,9 +396,7 @@ func handleNormalRune(state *TUIState, r rune, eventChan chan<- TUIEvent) {
 			triggerPreviewLoad(state, eventChan)
 		}
 	case 'o', 'x':
-		handleExternalViewer(state, eventChan)
-	case 'P':
-		toggleTUIAudio(state, eventChan)
+		handleOpenSelected(state, eventChan)
 	case 'b':
 		handleToggleBookmark(state, eventChan)
 	case 'f':
@@ -418,10 +414,12 @@ func handleNormalRune(state *TUIState, r rune, eventChan chan<- TUIEvent) {
 	}
 }
 
-func handleExternalViewer(state *TUIState, eventChan chan<- TUIEvent) {
+func handleOpenSelected(state *TUIState, eventChan chan<- TUIEvent) {
 	node := getSelectedNode(state)
 	if node == nil || state.store == nil {
 		return
+	} else if node.Kind == "audio" || (!state.previewLoading && state.previewNodeID == node.ID && state.previewKind == "audio") {
+		toggleTUIAudio(state, node, eventChan)
 	} else {
 		state.activeWorkers++
 		state.statusMessage = fmt.Sprintf("Opening %s in external viewer...", node.Name)
