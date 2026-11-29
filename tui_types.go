@@ -103,6 +103,8 @@ type TUIState struct {
 	previewCancel    context.CancelFunc
 	audioCancel      context.CancelFunc
 	audioStopped     chan struct{}
+	audioNodeID      string
+	audioNext        *TUINode
 	previewNodeID    string
 	previewContent   string
 	previewSixel     string

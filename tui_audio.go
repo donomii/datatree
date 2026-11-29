@@ -20,19 +20,79 @@ import (
 	"github.com/gopxl/beep/v2/wav"
 )
 
-func toggleTUIAudio(state *TUIState, node *TUINode, events chan<- TUIEvent) {
+const (
+	tuiAudioPlayKind = "audio-action-play"
+	tuiAudioStopKind = "audio-action-stop"
+)
+
+func isTUIAudioAction(node *TUINode) bool {
+	return node != nil && (node.Kind == tuiAudioPlayKind || node.Kind == tuiAudioStopKind)
+}
+
+func buildTUIChildren(node *TUINode, resources []Resource) []*TUINode {
+	children := buildTUINodesFromResources(resources, node.ID)
+	if node.Kind != "audio" || node.Handle.Hid == "" {
+		return children
+	}
+	return append([]*TUINode{
+		{ID: "\x00" + tuiAudioPlayKind + ":" + node.ID, ParentID: node.ID, Name: "Play", Kind: tuiAudioPlayKind, Size: -1, IsLeaf: true},
+		{ID: "\x00" + tuiAudioStopKind + ":" + node.ID, ParentID: node.ID, Name: "Stop", Kind: tuiAudioStopKind, Size: -1, IsLeaf: true},
+	}, children...)
+}
+
+func activateTUIAudioAction(state *TUIState, action *TUINode, events chan<- TUIEvent) {
+	node := findNodeByID(state.rootNodes, action.ParentID)
 	switch {
-	case state.audioCancel != nil:
+	case node == nil:
+		return
+	case action.Kind == tuiAudioPlayKind:
+		startTUIAudio(state, node, events)
+	case state.audioNodeID == node.ID:
+		stopTUIAudio(state)
+	case state.audioNext != nil && state.audioNext.ID == node.ID:
+		state.audioNext = nil
+		state.statusMessage = "Cancelled playback of " + node.Name
+	default:
+		state.statusMessage = "Not playing " + node.Name
+	}
+	state.statusTime = time.Now()
+}
+
+func stopTUIAudio(state *TUIState) {
+	state.audioNext = nil
+	if state.audioCancel != nil {
 		state.audioCancel()
 		state.statusMessage = "Stopping audio..."
+	}
+	state.statusTime = time.Now()
+}
+
+func toggleTUIAudio(state *TUIState, node *TUINode, events chan<- TUIEvent) {
+	if state.audioCancel != nil {
+		stopTUIAudio(state)
+	} else {
+		startTUIAudio(state, node, events)
+	}
+}
+
+func startTUIAudio(state *TUIState, node *TUINode, events chan<- TUIEvent) {
+	switch {
 	case node == nil || state.store == nil || node.Handle.Hid == "":
 		state.statusMessage = "Select a readable audio file to play"
+	case state.audioCancel != nil && state.audioNodeID == node.ID:
+		state.statusMessage = "Already playing " + node.Name
+	case state.audioCancel != nil:
+		next := *node
+		state.audioNext = &next
+		state.audioCancel()
+		state.statusMessage = "Switching to " + node.Name
 	default:
 		ctx, cancel := context.WithCancel(context.Background())
 		state.audioCancel = cancel
+		state.audioNodeID = node.ID
 		stopped := make(chan struct{})
 		state.audioStopped = stopped
-		state.statusMessage = "Playing " + node.Name + " (o/x on audio: stop)"
+		state.statusMessage = "Playing " + node.Name
 		go runTUIAudio(ctx, state.store, *node, stopped, events)
 	}
 	state.statusTime = time.Now()

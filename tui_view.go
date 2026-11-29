@@ -23,7 +23,9 @@ func formatHumanSize(bytes int64) string {
 
 func getKindBadge(kind string) (string, string) {
 	lower := strings.ToLower(kind)
-	if strings.Contains(lower, "directory") {
+	if lower == tuiAudioPlayKind || lower == tuiAudioStopKind {
+		return "[ACT]", ansiFgBrightCyan
+	} else if strings.Contains(lower, "directory") {
 		return "[DIR]", ansiFgBrightCyan
 	} else if strings.Contains(lower, "archive") || strings.Contains(lower, "zip") || strings.Contains(lower, "tar") || strings.Contains(lower, "gz") {
 		return "[ZIP]", ansiFgBrightMagenta

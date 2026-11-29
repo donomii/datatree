@@ -158,7 +158,10 @@ func startBackgroundPreview(ctx context.Context, store *Store, node *TUINode, re
 			// context still active
 		}
 
-		if n.Kind == "directory" {
+		if isTUIAudioAction(n) {
+			eventChan <- TUIEvent{Type: "preview_loaded", ReqID: rID, NodeID: n.ID, PreviewKind: "text", PreviewText: n.Name}
+			return
+		} else if n.Kind == "directory" {
 			var resources []Resource
 			if len(n.Children) > 0 {
 				resources = make([]Resource, 0, len(n.Children))

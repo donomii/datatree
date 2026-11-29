@@ -416,7 +416,7 @@ func handleNormalRune(state *TUIState, r rune, eventChan chan<- TUIEvent) {
 
 func handleOpenSelected(state *TUIState, eventChan chan<- TUIEvent) {
 	node := getSelectedNode(state)
-	if node == nil || state.store == nil {
+	if node == nil || state.store == nil || isTUIAudioAction(node) {
 		return
 	} else if node.Kind == "audio" || (!state.previewLoading && state.previewNodeID == node.ID && state.previewKind == "audio") {
 		toggleTUIAudio(state, node, eventChan)
@@ -430,7 +430,7 @@ func handleOpenSelected(state *TUIState, eventChan chan<- TUIEvent) {
 
 func handleToggleBookmark(state *TUIState, eventChan chan<- TUIEvent) {
 	node := getSelectedNode(state)
-	if node == nil {
+	if node == nil || isTUIAudioAction(node) {
 		return
 	} else if state.store == nil || state.store.savedState == nil {
 		state.statusMessage = "Bookmarks disabled (no saved state store)"
@@ -446,6 +446,9 @@ func handleToggleBookmark(state *TUIState, eventChan chan<- TUIEvent) {
 }
 
 func openFilterPicker(state *TUIState) {
+	if isTUIAudioAction(getSelectedNode(state)) {
+		return
+	}
 	filters := driverlib.FilterCatalog()
 	state.filterChoices = filters
 	state.filterCursor = 0
@@ -454,7 +457,7 @@ func openFilterPicker(state *TUIState) {
 
 func reloadCurrentNode(state *TUIState, eventChan chan<- TUIEvent) {
 	node := getSelectedNode(state)
-	if node == nil {
+	if node == nil || isTUIAudioAction(node) {
 		return
 	} else {
 		node.Loading = true

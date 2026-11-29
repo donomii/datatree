@@ -827,11 +827,12 @@ the root, duplicate occurrences and ancestor filter choices. A startup path
 loads its root, expands ancestors in the background and selects the target.
 For an unresolved path, show the error and select the deepest match.
 
-Audio preview shows the MIME type. Use the existing o/x open action to start one
-in-process player for the selected audio resource; read from the local file
-or retained resource bytes. Decode and output audio without a subprocess.
-Cancel playback on another o/x action on audio or on quit, release the decoder,
-and report the outcome.
+Audio preview shows the MIME type. Add Play and Stop action leaves before an
+expanded audio row's metadata. Use normal tree activation to play or stop the
+parent track; restoring the cursor on an action does not run it. Play replaces
+any current track. Read the local file or retained resource bytes and decode
+and output audio in process. Stop or quit cancels playback and releases the
+decoder. The existing o/x action remains available on the media row.
 If built-in playback fails for recognized audio without cancellation, open
 the system player with the original file or a temporary audio file and report
 the handoff or failure.

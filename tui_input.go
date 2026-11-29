@@ -254,6 +254,8 @@ func enterOrExpandNode(state *TUIState, eventChan chan<- TUIEvent) {
 	node := getSelectedNode(state)
 	if node == nil {
 		return
+	} else if isTUIAudioAction(node) {
+		activateTUIAudioAction(state, node, eventChan)
 	} else if !node.Expanded && !node.IsLeaf {
 		expandNodeOnly(state, node, eventChan)
 	} else if node.Expanded && len(node.Children) > 0 {

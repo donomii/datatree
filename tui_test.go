@@ -40,6 +40,31 @@ func TestTUIPlainArchivePathMatching(t *testing.T) {
 	}
 }
 
+func TestTUIAudioActionNodes(t *testing.T) {
+	state := newTUIState(NewStore(), "test", 80, 24, false)
+	audio := &TUINode{ID: "sample", Name: "sample.wav", Kind: "audio", Expanded: true, Handle: ChildHandle{Hid: "sample"}}
+	audio.Children = buildTUIChildren(audio, []Resource{{Name: "Audio MIME type: audio/wav", Kind: "kv"}})
+	if len(audio.Children) != 3 || audio.Children[0].Name != "Play" || audio.Children[1].Name != "Stop" || !audio.Children[0].IsLeaf || !audio.Children[1].IsLeaf {
+		t.Fatalf("expected Play, Stop, then metadata: %+v", audio.Children)
+	}
+	state.rootNodes = []*TUINode{audio}
+	state.selectedID = audio.Children[1].ID
+	rebuildFlatList(state)
+	stops := 0
+	state.audioCancel = func() { stops++ }
+	state.audioNodeID = "different-file"
+	events := make(chan TUIEvent, 1)
+	enterOrExpandNode(state, events)
+	if stops != 0 {
+		t.Fatal("Stop affected a different audio file")
+	}
+	state.audioNodeID = audio.ID
+	enterOrExpandNode(state, events)
+	if stops != 1 {
+		t.Fatal("Stop did not stop its audio file")
+	}
+}
+
 func TestTUIAudioUsesExistingOpenKeys(t *testing.T) {
 	for _, tc := range []struct {
 		key     rune

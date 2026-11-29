@@ -216,7 +216,7 @@ func handleTUIEvent(state *TUIState, ev TUIEvent, eventChan chan<- TUIEvent) {
 		node := findNodeByID(state.rootNodes, ev.NodeID)
 		if node != nil {
 			node.Loading = false
-			node.Children = buildTUINodesFromResources(ev.Resources, node.ID)
+			node.Children = buildTUIChildren(node, ev.Resources)
 			node.ViewDriver = ev.ViewDriver
 			state.statusMessage = fmt.Sprintf("Expanded %s (%d items)", node.Name, len(node.Children))
 			state.statusTime = time.Now()
@@ -282,8 +282,13 @@ func handleTUIEvent(state *TUIState, ev TUIEvent, eventChan chan<- TUIEvent) {
 		state.audioCancel()
 		state.audioCancel = nil
 		state.audioStopped = nil
+		state.audioNodeID = ""
 		state.statusMessage = ev.PreviewText
 		state.statusTime = time.Now()
+		if next := state.audioNext; next != nil && state.running {
+			state.audioNext = nil
+			startTUIAudio(state, next, eventChan)
+		}
 	case "search_matches":
 		if ev.ReqID == state.searchReqID && state.searchActive {
 			integrateSearchMatches(state, ev.Matches)

@@ -317,7 +317,7 @@ func expandTUIPathNode(ctx context.Context, store *Store, node *TUINode, overrid
 	if err != nil {
 		return nil, fmt.Errorf("expanding %q: %w", node.Name, err)
 	}
-	node.Children = buildTUINodesFromResources(resources, node.ID)
+	node.Children = buildTUIChildren(node, resources)
 	node.Expanded = true
 	node.ViewDriver = override
 	return node.Children, nil
