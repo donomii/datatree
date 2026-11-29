@@ -197,6 +197,7 @@
           body: JSON.stringify({session: data.session})
         });
         if (response.ok) {
+          pauseBranchAudio(subContainer);
           for (const node of [subContainer, ...subContainer.querySelectorAll('.tree')]) {
             if (node.previewURL) {
               URL.revokeObjectURL(node.previewURL);
@@ -239,7 +240,7 @@
         }
       };
       subContainer.append(uploadRow, uploadContent);
-      await appendContentPreview(uploadContent, {name: label, kind: kind, size: size}, null, previewBlob, resID);
+      await appendContentPreview(uploadContent, {name: label, kind: kind, size: size}, null, previewBlob, resID, data.resources);
       const treeContents = document.createElement('div');
       uploadContent.appendChild(treeContents);
       if (data.resources && data.resources.length > 0) {
@@ -1006,25 +1007,41 @@
       }
     }
 
-    async function appendContentPreview(container, resource, handle, blob = null, resID = '') {
-      if (!['image', 'pdf'].includes(resource.kind)) {
-        return false;
-      } else {
-        // Only browser-rendered media receives an automatic content preview.
-      }
-      if (resource.kind === 'image' || resource.kind === 'pdf') {
+    async function appendContentPreview(container, resource, handle, blob = null, resID = '', resources = []) {
+      const mediaTags = {image: 'img', pdf: 'iframe', audio: 'audio'};
+      if (Object.hasOwn(mediaTags, resource.kind)) {
+        const label = 'Audio MIME type: ';
+        const audioType = resource.kind === 'audio' ? (resources || []).find(r => r.kind === 'kv' && resourceName(r).startsWith(label)) : null;
+        if (resource.kind === 'audio' && !audioType) {
+          return false;
+        } else {
+          // Invalid audio is represented by the driver's error leaf.
+        }
         const dataQuery = handle ? `handle=${encodeURIComponent(handle)}` : `res_id=${encodeURIComponent(resID)}`;
         const response = blob ? new Response(blob) : await fetch(`/api/data?${dataQuery}&offset=0&length=-1`);
         if (!response.ok) {
           throw new Error(`Cannot read content: ${await response.text()}`);
         } else {
           const bytes = await response.arrayBuffer();
-          const type = resource.kind === 'pdf' ? 'application/pdf' : '';
+          const type = audioType ? resourceName(audioType).slice(label.length) : (resource.kind === 'pdf' ? 'application/pdf' : '');
           const url = URL.createObjectURL(new Blob([bytes], {type}));
-          const media = document.createElement(resource.kind === 'image' ? 'img' : 'iframe');
-          media.src = url;
+          const media = document.createElement(mediaTags[resource.kind]);
           media.title = `Contents of ${resource.name}`;
-          media.style.cssText = 'display:block;max-width:100%;width:100%;height:60vh;object-fit:contain';
+          if (resource.kind === 'audio') {
+            media.controls = true;
+            media.preload = 'metadata';
+            media.style.cssText = 'display:block;max-width:100%';
+            media.setAttribute('aria-label', `Play ${resource.name}`);
+            media.addEventListener('error', () => {
+              const error = document.createElement('div');
+              error.className = 'error';
+              error.textContent = `Cannot play ${resource.name}: invalid audio or unsupported codec.`;
+              container.appendChild(error);
+            }, {once: true});
+          } else {
+            media.style.cssText = 'display:block;max-width:100%;width:100%;height:60vh;object-fit:contain';
+          }
+          media.src = url;
           container.appendChild(media);
           container.previewURL = url;
         }
@@ -1090,7 +1107,7 @@
         }
         header.textContent = `${name} (${data.driver})`;
         const previewResource = selectedDriver ? {...resource, kind: selectedDriver.replace('_driver', '')} : resource;
-        const hasPreview = await appendContentPreview(subContainer, previewResource, handle);
+        const hasPreview = await appendContentPreview(subContainer, previewResource, handle, null, '', data.resources);
         if (!subContainer.isConnected) {
           if (subContainer.previewURL) {
             URL.revokeObjectURL(subContainer.previewURL);

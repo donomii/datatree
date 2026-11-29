@@ -286,6 +286,8 @@ func handlePreviewFocusedKey(state *TUIState, key TUIKey, eventChan chan<- TUIEv
 			state.statusTime = time.Now()
 		case 'o', 'x':
 			handleExternalViewer(state, eventChan)
+		case 'P':
+			toggleTUIAudio(state, eventChan)
 		case 'v', 'p':
 			state.previewFocused = false
 			state.previewPane = false
@@ -397,6 +399,8 @@ func handleNormalRune(state *TUIState, r rune, eventChan chan<- TUIEvent) {
 		}
 	case 'o', 'x':
 		handleExternalViewer(state, eventChan)
+	case 'P':
+		toggleTUIAudio(state, eventChan)
 	case 'b':
 		handleToggleBookmark(state, eventChan)
 	case 'f':

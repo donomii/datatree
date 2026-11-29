@@ -37,6 +37,7 @@ The selector explains each filter. Names are case insensitive for extension dete
 | Lance | Version 2 rows as independently expandable JSON objects, plus row count, schema, field metadata, exact column-metadata protobufs and global buffers. Lance's source-built Rust reader decodes the column pages. The default view shows this structure without dumping the file bytes. Complete source remains available under **[source bytes]**. |
 | Byte bundle | Lossless generated containers used for SQLite tables and rows. Cell data is Base64 in the serialized container and becomes actual byte children when opened. Provider/action descriptors are rejected. |
 | RIFF | RIFF/RIFX and LIST chunks, including WAVE, AVI and WebP, with padding and declared-length validation. Chunk payloads retain their original bytes. |
+| Audio | MP3, WAVE, FLAC, Ogg audio (Vorbis, Opus or FLAC), and M4A. Shows the detected media type and a browser player; playback depends on browser codec support. |
 | MP4 / ISO media | ISO base media boxes, including extended sizes and nested structural boxes, for MP4, MOV, M4A, AVIF and HEIF. Unknown box payloads stay raw; media is not transcoded. |
 | Text, HTML | Text bytes and extracted links, or HTML title/source/links without execution. |
 | Image, PDF | Existing browser preview plus supported dimensions/PDF metadata and links. |

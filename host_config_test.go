@@ -39,7 +39,7 @@ func TestListDriversReturnsOnlyUploadCompatibleDrivers(t *testing.T) {
 	store := NewStore()
 	got := store.listDrivers()
 	want := []string{"diff_driver", "zip_driver", "text_driver", "json_driver", "image_driver", "pdf_driver", "html_driver", "csv_driver", "tsv_driver"}
-	want = append(want, "auto_driver", "bundle_driver", "jsonstring_driver", "tar_driver", "gzip_driver", "bzip2_driver", "xz_driver", "zstd_driver", "zlib_driver", "deflate_driver", "xml_driver", "yaml_driver", "toml_driver", "ndjson_driver", "ini_driver", "properties_driver", "dotenv_driver", "email_driver", "mbox_driver", "base64_driver", "hex_driver", "urlencoded_driver", "jwt_driver", "pem_driver", "asn1_driver", "protobuf_driver", "sqlite_driver", "riff_driver", "mp4_driver", "lance_driver")
+	want = append(want, "auto_driver", "bundle_driver", "jsonstring_driver", "tar_driver", "gzip_driver", "bzip2_driver", "xz_driver", "zstd_driver", "zlib_driver", "deflate_driver", "xml_driver", "yaml_driver", "toml_driver", "ndjson_driver", "ini_driver", "properties_driver", "dotenv_driver", "email_driver", "mbox_driver", "base64_driver", "hex_driver", "urlencoded_driver", "jwt_driver", "pem_driver", "asn1_driver", "protobuf_driver", "sqlite_driver", "riff_driver", "mp4_driver", "lance_driver", "audio_driver")
 	switch {
 	case !reflect.DeepEqual(got, want):
 		t.Fatalf("upload driver list mismatch: got %v expected %v", got, want)
@@ -50,7 +50,7 @@ func TestListDriversReturnsOnlyUploadCompatibleDrivers(t *testing.T) {
 func TestStructuredViewsDoNotDumpRawBytesByDefault(t *testing.T) {
 	source := string(webIndex)
 	switch {
-	case !strings.Contains(source, "if (!['image', 'pdf'].includes(resource.kind)) {\n        return false;"):
+	case !strings.Contains(source, "const mediaTags = {image: 'img', pdf: 'iframe', audio: 'audio'};"):
 		t.Fatal("non-media browser views must skip the automatic raw-byte preview")
 	default:
 	}

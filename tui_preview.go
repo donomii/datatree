@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"datahumper/drivers_go/driverlib"
 )
 
 const (
@@ -103,6 +105,8 @@ func formatHexDump(b []byte, maxBytes int) string {
 func formatContentPreview(b []byte, kind string) (string, string) {
 	if len(b) == 0 {
 		return "text", "(empty file, 0 bytes)"
+	} else if mime := driverlib.AudioMIME(b); mime != "" {
+		return "text", mime + "  [P: play / stop]"
 	} else if isPlausiblyText(b) {
 		if strings.Contains(kind, "json") || (len(b) > 0 && (b[0] == '{' || b[0] == '[')) {
 			if pretty, ok := formatJSONPreview(b); ok {

@@ -604,6 +604,10 @@ catalog:
 auto:
     match known binary signatures, then conservative document/text signatures
     expose detected bytes as an ordinary child; unrecognized bytes are raw
+    recognize audio headers before generic RIFF, ISO media or text
+    Audio filter: identify the MIME type from the header or report an error; retain source bytes
+    browser audio view: show native controls using the detected MIME type and local blob; never autoplay
+    pause when the containing branch folds or closes; revoke the blob when removed
 
 archives and compression:
     TAR lists regular member bytes with distinct keys, never extracting or following links
@@ -816,6 +820,11 @@ exit in the foreground and print the retained temporary path
 ```
 
 ## Terminal User Interface (TUI)
+
+Audio preview shows the MIME type and Shift-P play/stop shortcut. Start one
+background player for the selected audio resource; use the local path or
+write nested audio to a temporary file. Cancel playback on Shift-P or quit,
+remove temporary audio after the player exits, and report the outcome.
 
 ```
 state:

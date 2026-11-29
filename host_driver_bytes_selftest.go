@@ -23,6 +23,8 @@ func checkAllFilterBytes(store *Store, archive []byte) error {
 		{"html_driver", []byte("<title>Actual title</title><a href=\"https://example.com/source\">link</a>")},
 		{"pdf_driver", []byte("%PDF-1.7 /Type /Page /URI (https://example.com/source)")},
 		{"image_driver", png},
+		{"audio_driver", []byte("RIFF\x04\x00\x00\x00WAVE")},
+		{"audio_driver", []byte("invalid audio")},
 		{"csv_driver", []byte("field,value\r\nname,\"actual data\"\r\n")},
 		{"tsv_driver", []byte("field\tvalue\r\nname\t\"actual\tdata\"\r\n")},
 		{"tsv_driver", []byte("field\tvalue\nname\t\"unterminated")},

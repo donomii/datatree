@@ -6,6 +6,12 @@ function rememberBranch(tree, item, name) {
   tree.branchDepth = (item.closest('.tree')?.branchDepth || 0) + 1;
 }
 
+function pauseBranchAudio(tree) {
+  for (const player of tree.querySelectorAll('audio')) {
+    player.pause();
+  }
+}
+
 function collapseBranch(item) {
   const tree = item.nextElementSibling;
   if (tree?.classList.contains('tree') && tree.branchOwner === item) {
@@ -14,6 +20,7 @@ function collapseBranch(item) {
     } else {
       // Speedsearch cache helper is unavailable.
     }
+    pauseBranchAudio(tree);
     if (tree.foldByHiding) {
       tree.hidden = true;
     } else {

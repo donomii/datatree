@@ -36,6 +36,7 @@ func Parser(name string) (driverlib.ListFunc, bool) {
 		"asn1_driver": listASN1, "protobuf_driver": listProtobuf,
 		"sqlite_driver": listSQLite, "riff_driver": listRIFF,
 		"mp4_driver": listMP4, "lance_driver": listLance,
+		"audio_driver": listAudio,
 	}
 	list, ok := parsers[name]
 	return list, ok
@@ -43,6 +44,16 @@ func Parser(name string) (driverlib.ListFunc, bool) {
 
 func listAuto(raw []byte) ([]driverlib.Resource, map[string][]byte, error) {
 	return single("[detected document]", driverlib.DetectKind(raw), raw)
+}
+
+func listAudio(raw []byte) ([]driverlib.Resource, map[string][]byte, error) {
+	mime := driverlib.AudioMIME(raw)
+	switch mime {
+	case "":
+		return nil, nil, fmt.Errorf("cannot identify audio in %d bytes: expected MP3, WAVE, FLAC, Ogg audio or M4A", len(raw))
+	default:
+		return driverlib.AppendKV(nil, "Audio MIME type", mime), nil, nil
+	}
 }
 
 func single(name, kind string, raw []byte) ([]driverlib.Resource, map[string][]byte, error) {

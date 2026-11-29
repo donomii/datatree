@@ -159,6 +159,15 @@ func RunTUI(store *Store, rootTarget string) error {
 	}
 	cancelPendingPreview(state)
 	cancelPendingSearch(state)
+	if state.audioCancel != nil {
+		state.audioCancel()
+		select {
+		case <-state.audioStopped:
+		case <-time.After(time.Second):
+		}
+	} else {
+		// No active audio worker.
+	}
 	return nil
 }
 
@@ -246,6 +255,12 @@ func handleTUIEvent(state *TUIState, ev TUIEvent, eventChan chan<- TUIEvent) {
 		} else {
 			// use error
 		}
+		state.statusTime = time.Now()
+	case "audio_done":
+		state.audioCancel()
+		state.audioCancel = nil
+		state.audioStopped = nil
+		state.statusMessage = ev.PreviewText
 		state.statusTime = time.Now()
 	case "search_matches":
 		if ev.ReqID == state.searchReqID && state.searchActive {

@@ -87,6 +87,7 @@ func renderHelpModal(width int, height int) string {
 		"   v / p               Toggle split preview pane               ",
 		"   J / K               Quick-scroll preview pane               ",
 		"   o / x               Launch external viewer for file/image   ",
+		"   P                   Play selected audio or stop playback    ",
 		"   b                   Toggle bookmark on selected item        ",
 		"   u                   Open URL (s3/k8s/http/file) or path     ",
 		"   f                   Select byte-filter driver on item       ",

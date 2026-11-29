@@ -341,7 +341,9 @@ func kindFromContentType(header string) (string, bool) {
 }
 
 func classifyFetchedResource(displayName string, contentType string, body []byte) string {
-	if extKind, ok := driverlib.FormatKindForName(displayName); ok {
+	if driverlib.AudioMIME(body) != "" {
+		return "audio"
+	} else if extKind, ok := driverlib.FormatKindForName(displayName); ok {
 		return extKind
 	} else if ctKind, ok := kindFromContentType(contentType); ok {
 		return ctKind

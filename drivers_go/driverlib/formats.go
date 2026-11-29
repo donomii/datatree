@@ -37,9 +37,10 @@ func AdditionalFilters() []FilterInfo {
 		{"asn1_driver", "asn1", "Browse ASN.1 DER values and constructed children, including certificates and unencrypted keys.", []string{".der", ".cer"}, false},
 		{"protobuf_driver", "protobuf", "Inspect Protocol Buffers wire fields by number and wire type; length-delimited fields remain exact bytes because no schema is assumed.", []string{".pb", ".protobuf"}, false},
 		{"sqlite_driver", "sqlite", "Browse SQLite tables, rows and exact BLOB cells in an isolated read-only in-memory database.", []string{".sqlite", ".sqlite3", ".db", ".db3"}, false},
-		{"riff_driver", "riff", "Browse RIFF chunks in WAVE, AVI and WebP containers as original bytes.", []string{".wav", ".wave", ".avi"}, false},
-		{"mp4_driver", "mp4", "Browse ISO base media boxes in MP4, MOV, M4A, AVIF and HEIF containers as original bytes.", []string{".mp4", ".mov", ".m4a", ".m4v", ".heic", ".heif", ".avif"}, false},
+		{"riff_driver", "riff", "Browse RIFF chunks in WAVE, AVI and WebP containers as original bytes.", []string{".avi"}, false},
+		{"mp4_driver", "mp4", "Browse ISO base media boxes in MP4, MOV, M4A, AVIF and HEIF containers as original bytes.", []string{".mp4", ".mov", ".m4v", ".heic", ".heif", ".avif"}, false},
 		{"lance_driver", "lance", "Browse Lance version 2 rows, schema, column metadata and global buffers while retaining the complete source file.", []string{".lance"}, false},
+		{"audio_driver", "audio", "Identify audio and play it with browser controls. Codec support depends on the browser.", []string{".mp3", ".wav", ".wave", ".flac", ".ogg", ".oga", ".opus", ".m4a"}, false},
 	}
 }
 
@@ -74,6 +75,11 @@ func FormatKindForName(name string) (string, bool) {
 
 // DetectKind uses unambiguous signatures before conservative textual detection.
 func DetectKind(raw []byte) string {
+	switch {
+	case AudioMIME(raw) != "":
+		return "audio"
+	default:
+	}
 	signatures := []struct {
 		magic []byte
 		kind  string
@@ -114,5 +120,50 @@ func DetectKind(raw []byte) string {
 		return "text"
 	default:
 		return "raw"
+	}
+}
+
+// AudioMIME identifies recognized audio headers without inferring audio from
+// a generic RIFF, Ogg or ISO media container.
+func AudioMIME(raw []byte) string {
+	switch {
+	case len(raw) >= 10 && string(raw[:3]) == "ID3" && raw[3] >= 2 && raw[3] <= 4 && (raw[6]|raw[7]|raw[8]|raw[9]) < 128:
+		offset := 10 + (int(raw[6])<<21 | int(raw[7])<<14 | int(raw[8])<<7 | int(raw[9]))
+		if raw[3] == 4 && raw[5]&0x10 != 0 {
+			offset += 10
+		}
+		if offset > len(raw) {
+			return ""
+		} else {
+			raw = raw[offset:]
+		}
+	default:
+	}
+	switch {
+	case len(raw) >= 12 && string(raw[:4]) == "RIFF" && string(raw[8:12]) == "WAVE":
+		return "audio/wav"
+	case len(raw) >= 8 && string(raw[:4]) == "fLaC":
+		return "audio/flac"
+	case len(raw) >= 12 && string(raw[4:8]) == "ftyp" && string(raw[8:12]) == "M4A ":
+		return "audio/mp4"
+	case len(raw) >= 4 && raw[0] == 0xff && raw[1]&0xe0 == 0xe0 &&
+		raw[1]&0x18 != 0x08 && raw[1]&0x06 == 0x02 && raw[2]&0xf0 != 0 && raw[2]&0xf0 != 0xf0 && raw[2]&0x0c != 0x0c:
+		return "audio/mpeg"
+	case len(raw) >= 28 && string(raw[:5]) == "OggS\x00":
+		offset := 27 + int(raw[26])
+		switch {
+		case raw[26] != 0 && offset+8 <= len(raw) && raw[27] >= 8:
+			packet := raw[offset:]
+			switch {
+			case bytes.HasPrefix(packet, []byte("OpusHead")), bytes.HasPrefix(packet, []byte("\x01vorbis")), bytes.HasPrefix(packet, []byte("\x7fFLAC")):
+				return "audio/ogg"
+			default:
+				return ""
+			}
+		default:
+			return ""
+		}
+	default:
+		return ""
 	}
 }

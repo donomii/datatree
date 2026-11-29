@@ -96,6 +96,8 @@ type TUIState struct {
 	previewPending   bool
 	previewDueAt     time.Time
 	previewCancel    context.CancelFunc
+	audioCancel      context.CancelFunc
+	audioStopped     chan struct{}
 	previewNodeID    string
 	previewContent   string
 	previewSixel     string
