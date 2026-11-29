@@ -13,6 +13,9 @@ import (
 )
 
 func checkURLOpeningAndDriver(fixtureDir string) error {
+	_ = os.Setenv("DATATREE_ALLOW_PRIVATE_IPS", "1")
+	defer os.Unsetenv("DATATREE_ALLOW_PRIVATE_IPS")
+
 	nestedZip, err := makeTestZip([]testZipEntry{
 		{Name: "from-url.txt", Data: []byte("url zip payload")},
 	})

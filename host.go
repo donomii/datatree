@@ -1094,6 +1094,9 @@ func main() {
 			logInstalledLayoutSelfTestPassed()
 		}
 		return
+	case isTUILaunch(os.Args):
+		runTUIMain(os.Args)
+		return
 	default:
 	}
 

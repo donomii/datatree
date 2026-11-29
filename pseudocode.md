@@ -814,3 +814,92 @@ start embedded root_driver through the host driver protocol
 load JSON bytes through embedded json_driver
 exit in the foreground and print the retained temporary path
 ```
+
+## Terminal User Interface (TUI)
+
+```
+state:
+    root_nodes: list of hierarchical tree nodes
+    flat_list: linear view of visible (expanded) nodes
+    selected_id: stable identifier of currently selected node (invariant anchor)
+    cursor_index: index in flat_list matching selected_id
+    preview: content, kind (text, hex, sixel, halfblock, ascii), scroll
+    search: query string, active match list
+    workers: active background goroutine count
+    sixel_supported: boolean capability flag
+
+event loop:
+    initialize raw terminal and alternate screen buffer
+    spawn background key reader reading stdin into event queue
+    spawn background root loader
+    loop until running is false:
+        wait for event from event queue or periodic animation ticker
+        on key event:
+            dispatch key (navigation, expansion, preview, search, bookmark, viewer, quit)
+            render screen
+        on node_loaded / node_failed event:
+            attach child resources to node
+            decrement active worker count
+            rebuild flat list preserving selected_id anchor
+            render screen
+        on preview_loaded event:
+            if request id matches current selection request id:
+                update preview content and kind
+                render screen
+        on ticker:
+            increment spinner frame
+            check terminal size changes and re-render if active
+
+rebuild flat list:
+    flat = empty list
+    for each node in root_nodes:
+        append node to flat
+        if node is expanded and has children:
+            recursively append visible children to flat
+    
+    // Cursor Selection Invariant:
+    if selected_id is set:
+        find index of node matching selected_id in flat
+        if found:
+            cursor_index = found index
+        else:
+            clamp cursor_index to valid bounds [0, len(flat)-1]
+            selected_id = flat[cursor_index].id
+    else if flat is not empty:
+        cursor_index = 0
+        selected_id = flat[0].id
+
+preview formatting:
+    if data is plausibly text (valid UTF-8 and printable chars >= 85%):
+        if kind is JSON:
+            format with 2-space indentation
+        else:
+            display text lines
+    else if resource is image:
+        if sixel_supported:
+            render DCS Sixel pixel graphics directly into preview pane coordinates
+        else:
+            render 24-bit ANSI truecolor half-block (▀) graphics with ANSI-aware column padding
+    else:
+        render 16-byte hex dump with offset and ASCII sidebar
+
+speedsearch workflow:
+    on '/':
+        enter search_mode and snapshot each node's pre_search_expanded state
+    on typing characters:
+        cancel any prior in-flight deep search context
+        unfold any collapsed ancestor containing a matching descendant
+        filter flat_list to matching nodes and ancestors
+        start cancellable background deep search across unopened containers
+    on arrow keys / Tab / Shift-Tab in search_mode:
+        move cursor live among matching items and update preview
+    on Enter in search_mode (commit):
+        cancel any in-flight deep search
+        promote synthetic search branches into normal tree nodes and clear match markers
+        exit search_mode and clear search filter
+        rebuild flat_list keeping all expanded branches open and cursor anchored on selected_id
+    on Escape in search_mode (cancel):
+        cancel any in-flight deep search
+        prune synthetic search nodes and restore pre_search_expanded states
+        exit search_mode and rebuild flat_list
+```

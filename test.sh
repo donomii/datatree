@@ -133,11 +133,11 @@ else
 fi
 
 echo ""
-echo "=== Verifying macOS bundle build scripts ==="
-if [ -x build-macos-app.sh ] && [ -x build-macos-app.xsh ]; then
-    echo "OK: build-macos-app.sh and build-macos-app.xsh are executable"
+echo "=== Verifying macOS bundle and TUI launch scripts ==="
+if [ -x build-macos-app.sh ] && [ -x build-macos-app.xsh ] && [ -x run-tui.sh ] && [ -x run-tui.xsh ]; then
+    echo "OK: build-macos-app.sh, build-macos-app.xsh, run-tui.sh, and run-tui.xsh are executable"
 else
-    echo "FAIL: build-macos-app.sh or build-macos-app.xsh missing or not executable"
+    echo "FAIL: build or tui scripts missing or not executable"
     exit 1
 fi
 

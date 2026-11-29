@@ -126,28 +126,39 @@ func isBlockedIP(ip net.IP) bool {
 		ip.IsUnspecified()
 }
 
+func isAllowedPrivateIPs() bool {
+	if allowPrivateIPsForTest || os.Getenv("DATATREE_ALLOW_PRIVATE_IPS") == "1" {
+		return true
+	} else {
+		return false
+	}
+}
+
 func resolveAllowedIPs(ctx context.Context, host string) ([]net.IP, error) {
 	if ip := net.ParseIP(host); ip != nil {
-		if !allowPrivateIPsForTest && isBlockedIP(ip) {
+		if !isAllowedPrivateIPs() && isBlockedIP(ip) {
 			return nil, fmt.Errorf("blocked request to non-public IP address %s", ip.String())
+		} else {
+			return []net.IP{ip}, nil
 		}
-		return []net.IP{ip}, nil
-	}
-	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil {
-		return nil, err
-	}
-	if len(addrs) == 0 {
-		return nil, fmt.Errorf("host %q did not resolve to any IP address", host)
-	}
-	allowed := make([]net.IP, 0, len(addrs))
-	for _, addr := range addrs {
-		if !allowPrivateIPsForTest && isBlockedIP(addr.IP) {
-			return nil, fmt.Errorf("blocked request to host %q resolving to non-public IP address %s", host, addr.IP.String())
+	} else {
+		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, err
+		} else if len(addrs) == 0 {
+			return nil, fmt.Errorf("host %q did not resolve to any IP address", host)
+		} else {
+			allowed := make([]net.IP, 0, len(addrs))
+			for _, addr := range addrs {
+				if !isAllowedPrivateIPs() && isBlockedIP(addr.IP) {
+					return nil, fmt.Errorf("blocked request to host %q resolving to non-public IP address %s", host, addr.IP.String())
+				} else {
+					allowed = append(allowed, addr.IP)
+				}
+			}
+			return allowed, nil
 		}
-		allowed = append(allowed, addr.IP)
 	}
-	return allowed, nil
 }
 
 func safeDialContext(dialer *net.Dialer) func(ctx context.Context, network, address string) (net.Conn, error) {

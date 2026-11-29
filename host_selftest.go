@@ -1023,6 +1023,13 @@ func runHostSelfTest() error {
 	}
 	if err := auditGitHubCallLog(githubLogPath); err != nil {
 		return err
+	} else {
+		// github audit passed
+	}
+	if err := checkTUIIntegration(store, fixtureDir); err != nil {
+		return err
+	} else {
+		// TUI self-test passed
 	}
 	return nil
 }

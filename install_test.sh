@@ -30,6 +30,12 @@ else
     fail "expected bin/datatree to link to ../libexec/datatree, got $(readlink "$WORK/prefix/bin/datatree")"
 fi
 
+if [ -L "$WORK/prefix/bin/dt" ] && [ "$(readlink "$WORK/prefix/bin/dt")" = "../libexec/datatree" ]; then
+    echo "OK: bin/dt links to the single release binary"
+else
+    fail "expected bin/dt to link to ../libexec/datatree, got $(readlink "$WORK/prefix/bin/dt")"
+fi
+
 REGULAR_FILE_COUNT=$(find "$WORK/prefix" -type f | wc -l | tr -d ' ')
 if [ "$REGULAR_FILE_COUNT" = "1" ]; then
     echo "OK: installed prefix contains exactly one regular file"

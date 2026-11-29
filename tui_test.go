@@ -1,0 +1,466 @@
+package main
+
+import (
+	"bytes"
+	"compress/zlib"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
+	"strings"
+	"testing"
+)
+
+func TestTUINodeBuildingAndCursorStability(t *testing.T) {
+	resources := []Resource{
+		{Name: "folder1", Kind: "directory", Size: 1000, Handle: "hdl-f1"},
+		{Name: "folder2", Kind: "directory", Size: 2000, Handle: "hdl-f2"},
+		{Name: "file1.txt", Kind: "text", Size: 150, Handle: "hdl-t1"},
+	}
+	state := newTUIState(nil, "test", 80, 24, false)
+	state.rootNodes = buildTUINodesFromResources(resources, "")
+	rebuildFlatList(state)
+
+	if len(state.flatList) != 3 {
+		t.Fatalf("expected 3 flat items, got %d", len(state.flatList))
+	} else {
+		// correct length
+	}
+
+	eventChan := make(chan TUIEvent, 10)
+
+	// Move cursor down to folder2
+	moveCursor(state, 1, eventChan)
+	if state.cursorIndex != 1 {
+		t.Fatalf("expected cursor at 1, got %d", state.cursorIndex)
+	} else if state.selectedID != "hdl-f2" {
+		t.Fatalf("expected selectedID 'hdl-f2', got %q", state.selectedID)
+	} else {
+		// cursor moved correctly
+	}
+
+	// Expand folder1 above folder2 in background; this inserts children into the tree.
+	folder1 := state.rootNodes[0]
+	folder1.Expanded = true
+	folder1.Children = buildTUINodesFromResources([]Resource{
+		{Name: "child1.txt", Kind: "text", Size: 50, Handle: "hdl-c1"},
+		{Name: "child2.txt", Kind: "text", Size: 60, Handle: "hdl-c2"},
+	}, folder1.ID)
+
+	// Rebuild flat list (as happens when a background load completes)
+	rebuildFlatList(state)
+
+	// INVARIANT CHECK: Cursor MUST remain on folder2 ("hdl-f2")!
+	if state.selectedID != "hdl-f2" {
+		t.Fatalf("INVARIANT VIOLATION: selectedID changed to %q, expected 'hdl-f2'", state.selectedID)
+	} else if state.cursorIndex != 3 {
+		// index shifted from 1 to 3 because 2 children were inserted above, but cursor tracked folder2!
+		t.Fatalf("INVARIANT VIOLATION: cursor index is %d, expected 3 (anchored to folder2)", state.cursorIndex)
+	} else {
+		// Invariant upheld!
+	}
+}
+
+func TestTUIMultipleKeys(t *testing.T) {
+	resources := []Resource{
+		{Name: "docs", Kind: "directory", Size: 500, Handle: "hdl-docs"},
+	}
+	state := newTUIState(nil, "test", 80, 24, false)
+	state.rootNodes = buildTUINodesFromResources(resources, "")
+	rebuildFlatList(state)
+
+	eventChan := make(chan TUIEvent, 10)
+
+	// Enter / Right / l / + all expand
+	toggleNodeExpansion(state, state.rootNodes[0], eventChan)
+	if !state.rootNodes[0].Expanded {
+		t.Fatalf("expected docs to be expanded")
+	} else {
+		// expanded
+	}
+
+	// Left / h / Backspace / - all collapse
+	collapseCurrentOrParent(state, eventChan)
+	if state.rootNodes[0].Expanded {
+		t.Fatalf("expected docs to be collapsed")
+	} else {
+		// collapsed
+	}
+}
+
+func TestTUISearchFilter(t *testing.T) {
+	eventChan := make(chan TUIEvent, 16)
+	state := newTUIState(nil, "test", 80, 24, false)
+
+	// Create a folder that is FOLDED (collapsed / non-visible children)
+	foldedFolder := &TUINode{
+		ID:       "hdl-folder",
+		Name:     "collapsed_dir",
+		Kind:     "directory",
+		Expanded: false, // collapsed, so children are non-visible!
+		Children: []*TUINode{
+			{
+				ID:     "hdl-hidden",
+				Name:   "secret_data.json",
+				Kind:   "json",
+				Size:   123,
+				IsLeaf: true,
+			},
+		},
+	}
+	state.rootNodes = []*TUINode{foldedFolder}
+	rebuildFlatList(state)
+
+	// In collapsed state, secret_data.json is non-visible (flatList has only collapsed_dir)
+	if len(state.flatList) != 1 || state.flatList[0].Name != "collapsed_dir" {
+		t.Fatalf("expected only collapsed_dir in flatList initially, got %d items", len(state.flatList))
+	} else {
+		// verified initially collapsed and secret_data is non-visible
+	}
+
+	// Speedsearch specifically searches non-visible items inside folded branches!
+	applySpeedsearch(state, "secret", eventChan)
+
+	// The collapsed folder MUST be unfolded by speedsearch to reveal the matching non-visible child!
+	if !foldedFolder.Expanded {
+		t.Fatalf("expected speedsearch to unfold collapsed_dir for matching non-visible child")
+	} else if len(state.flatList) != 2 {
+		t.Fatalf("expected 2 items in flatList after speedsearch revealed non-visible item, got %d", len(state.flatList))
+	} else if state.flatList[1].Name != "secret_data.json" || !state.flatList[1].IsSearchMatch {
+		t.Fatalf("expected secret_data.json to be visible and marked as search match")
+	} else {
+		// non-visible item in folded branch successfully revealed!
+	}
+
+	// Test deep search match integration (from unopened containers)
+	deepMatch := SearchMatch{
+		Path: []SearchPathNode{
+			{Name: "unopened.zip", Kind: "archive", Handle: "hdl-zip"},
+		},
+		Resource: Resource{
+			Name:   "deep_report.txt",
+			Kind:   "text",
+			Size:   456,
+			Handle: "hdl-deep",
+		},
+	}
+	integrateSearchMatches(state, []SearchMatch{deepMatch})
+	rebuildFlatList(state)
+
+	foundDeep := false
+	for _, n := range state.flatList {
+		if n.Name == "deep_report.txt" && n.IsSearchMatch {
+			foundDeep = true
+			break
+		} else {
+			// keep searching
+		}
+	}
+	if !foundDeep {
+		t.Fatalf("expected deep search match from unopened container to be integrated and visible")
+	} else {
+		// deep match verified
+	}
+
+	// Clear speedsearch: folded branches must fold back up, and synthetic items pruned!
+	clearSpeedsearch(state)
+	if foldedFolder.Expanded {
+		t.Fatalf("expected collapsed_dir to fold back up after speedsearch cleared")
+	} else if len(state.flatList) != 1 || state.flatList[0].Name != "collapsed_dir" {
+		t.Fatalf("expected flatList to return to 1 item (collapsed_dir) after speedsearch cleared, got %d", len(state.flatList))
+	} else {
+		// pre-search folded state successfully restored!
+	}
+}
+
+func TestTUIPreviewFormatting(t *testing.T) {
+	jsonText := []byte(`{"message":"hello","count":42}`)
+	kind, content := formatContentPreview(jsonText, "json")
+	if kind != "text" {
+		t.Fatalf("expected text preview for JSON, got %s", kind)
+	} else if !strings.Contains(content, "hello") {
+		t.Fatalf("expected 'hello' in preview content, got %s", content)
+	} else {
+		// formatted JSON
+	}
+
+	binaryData := []byte{0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0x00, 0x00}
+	kind, hexOut := formatContentPreview(binaryData, "binary")
+	if kind != "hex" {
+		t.Fatalf("expected hex preview for binary, got %s", kind)
+	} else if !strings.Contains(hexOut, "7f 45 4c 46") {
+		t.Fatalf("expected hex bytes in output, got: %s", hexOut)
+	} else {
+		// formatted hex
+	}
+}
+
+func TestTUIImageRendering(t *testing.T) {
+	// Create small 4x4 test image
+	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	for y := 0; y < 4; y++ {
+		for x := 0; x < 4; x++ {
+			img.Set(x, y, color.RGBA{R: uint8(x * 60), G: uint8(y * 60), B: 128, A: 255})
+		}
+	}
+
+	// Test half-block ANSI rendering
+	hb := renderImageHalfBlock(img, 10, 5)
+	if !strings.Contains(hb, "▀") {
+		t.Fatalf("expected half-block character ▀ in output, got %s", hb)
+	} else {
+		// half block output verified
+	}
+
+	// Test ASCII ramp rendering
+	ascii := renderImageASCII(img, 10, 5)
+	if len(ascii) == 0 {
+		t.Fatalf("expected non-empty ASCII output")
+	} else {
+		// ASCII output verified
+	}
+
+	// Test Sixel rendering
+	sixel, err := renderImageSixel(img, 10, 5)
+	if err != nil {
+		t.Fatalf("sixel error: %v", err)
+	} else if !strings.HasPrefix(sixel, "\x1bPq") || !strings.HasSuffix(sixel, "\x1b\\") {
+		t.Fatalf("expected Sixel DCS header and ST terminator, got: %q", sixel)
+	} else {
+		// Sixel output verified
+	}
+}
+
+func TestTUISpeedsearchEnterKeepsTreeStateAndView(t *testing.T) {
+	eventChan := make(chan TUIEvent, 16)
+	state := newTUIState(nil, "test", 100, 30, false)
+
+	foldedFolder := &TUINode{
+		ID:       "hdl-folder",
+		Name:     "collapsed_dir",
+		Kind:     "directory",
+		Expanded: false,
+		Children: []*TUINode{
+			{
+				ID:       "hdl-sibling",
+				Name:     "other_file.txt",
+				Kind:     "text",
+				Size:     50,
+				ParentID: "hdl-folder",
+				IsLeaf:   true,
+			},
+			{
+				ID:       "hdl-hidden",
+				Name:     "secret_data.json",
+				Kind:     "json",
+				Size:     123,
+				ParentID: "hdl-folder",
+				IsLeaf:   true,
+			},
+		},
+	}
+	state.rootNodes = []*TUINode{foldedFolder}
+	rebuildFlatList(state)
+
+	// Enter speedsearch mode via '/'
+	dispatchKeyEvent(state, TUIKey{Type: KeyRune, Rune: '/'}, eventChan)
+	if !state.searchMode {
+		t.Fatalf("expected '/' to enter searchMode")
+	} else {
+		// in searchMode
+	}
+
+	// Type "secret"
+	for _, r := range "secret" {
+		dispatchKeyEvent(state, TUIKey{Type: KeyRune, Rune: r}, eventChan)
+	}
+	if !foldedFolder.Expanded || len(state.flatList) != 2 {
+		t.Fatalf("expected foldedFolder expanded and 2 filtered rows, got expanded=%v len=%d", foldedFolder.Expanded, len(state.flatList))
+	} else {
+		// unfolded and filtered
+	}
+
+	// Navigate down to secret_data.json WHILE in searchMode
+	dispatchKeyEvent(state, TUIKey{Type: KeyArrowDown}, eventChan)
+	if state.selectedID != "hdl-hidden" {
+		t.Fatalf("expected arrow down in searchMode to select hdl-hidden, got %q", state.selectedID)
+	} else {
+		// selected match in searchMode
+	}
+
+	// Press Enter to leave speedsearch AND keep tree state & current selection/view
+	dispatchKeyEvent(state, TUIKey{Type: KeyEnter}, eventChan)
+	if state.searchMode || state.searchActive || state.searchQuery != "" {
+		t.Fatalf("expected Enter to exit searchMode and clear filter, got mode=%v active=%v query=%q", state.searchMode, state.searchActive, state.searchQuery)
+	} else if !foldedFolder.Expanded {
+		t.Fatalf("expected Enter in speedsearch to KEEP foldedFolder expanded")
+	} else if len(state.flatList) != 3 {
+		t.Fatalf("expected all 3 items (including sibling) visible after Enter clears filter, got %d", len(state.flatList))
+	} else if state.selectedID != "hdl-hidden" || state.flatList[state.cursorIndex].ID != "hdl-hidden" {
+		t.Fatalf("expected cursor to remain on hdl-hidden after Enter, got selectedID=%q cursorID=%q", state.selectedID, state.flatList[state.cursorIndex].ID)
+	} else {
+		// Enter-to-commit speedsearch verified
+	}
+}
+
+func TestTUIBranchEnterBackspaceAndPreviewFocus(t *testing.T) {
+	eventChan := make(chan TUIEvent, 16)
+	state := newTUIState(nil, "test", 100, 24, false)
+	child := &TUINode{ID: "hdl-child", Name: "child.txt", Kind: "text", ParentID: "hdl-root", IsLeaf: true}
+	root := &TUINode{ID: "hdl-root", Name: "dir", Kind: "directory", Expanded: false, Children: []*TUINode{child}}
+	state.rootNodes = []*TUINode{root}
+	state.previewContent = strings.Repeat("line\n", 40)
+	rebuildFlatList(state)
+
+	// Enter expands collapsed branch
+	dispatchKeyEvent(state, TUIKey{Type: KeyEnter}, eventChan)
+	if !root.Expanded || state.selectedID != "hdl-root" {
+		t.Fatalf("expected first Enter to expand root while keeping cursor on root")
+	} else {
+		// expanded
+	}
+
+	// Second Enter / Right enters the already-expanded branch (moves to first child)
+	dispatchKeyEvent(state, TUIKey{Type: KeyArrowRight}, eventChan)
+	if !root.Expanded || state.selectedID != "hdl-child" {
+		t.Fatalf("expected Right on expanded dir to enter first child hdl-child, got expanded=%v selected=%q", root.Expanded, state.selectedID)
+	} else {
+		// entered child
+	}
+
+	// Backspace on leaf jumps back to parent
+	dispatchKeyEvent(state, TUIKey{Type: KeyBackspace}, eventChan)
+	if state.selectedID != "hdl-root" {
+		t.Fatalf("expected Backspace on child to jump to parent hdl-root, got %q", state.selectedID)
+	} else {
+		// jumped to parent
+	}
+
+	// Tab focuses preview pane and arrow down scrolls preview
+	dispatchKeyEvent(state, TUIKey{Type: KeyTab}, eventChan)
+	if !state.previewFocused {
+		t.Fatalf("expected Tab to focus preview pane")
+	} else {
+		dispatchKeyEvent(state, TUIKey{Type: KeyArrowDown}, eventChan)
+		if state.previewScroll != 1 {
+			t.Fatalf("expected arrow down in focused preview to scroll to 1, got %d", state.previewScroll)
+		} else {
+			dispatchKeyEvent(state, TUIKey{Type: KeyEscape}, eventChan)
+			if state.previewFocused {
+				t.Fatalf("expected Esc to return focus to tree pane")
+			} else {
+				// preview focus workflow verified
+			}
+		}
+	}
+}
+
+func TestTUIAnsiWidthAndSixelScreenRender(t *testing.T) {
+	colored := ansiFgBrightGreen + "hello" + ansiReset
+	if visibleWidth(colored) != 5 {
+		t.Fatalf("expected visibleWidth 5 for colored 'hello', got %d", visibleWidth(colored))
+	} else {
+		// visibleWidth verified
+	}
+	trunc := truncateVisible(colored, 3)
+	if visibleWidth(trunc) != 3 || !strings.HasSuffix(trunc, ansiReset) {
+		t.Fatalf("expected truncated visibleWidth 3 with ansiReset, got width=%d str=%q", visibleWidth(trunc), trunc)
+	} else {
+		// truncateVisible verified
+	}
+
+	state := newTUIState(nil, "test", 100, 24, true)
+	child := &TUINode{ID: "hdl-img", Name: "pic.png", Kind: "image", ParentID: "hdl-root", IsLeaf: true}
+	root := &TUINode{ID: "hdl-root", Name: "dir", Kind: "directory", Expanded: true, Children: []*TUINode{child}}
+	state.rootNodes = []*TUINode{root}
+	state.previewKind = "sixel"
+	state.previewContent = "\x1bPq#0;2;100;0;0#0~~~\x1b\\"
+	rebuildFlatList(state)
+
+	screen := renderScreen(state)
+	if !strings.Contains(screen, "\x1bPq#0;2;100;0;0#0~~~\x1b\\") {
+		t.Fatalf("expected renderScreen to preserve intact Sixel DCS sequence")
+	} else if !strings.Contains(screen, "└─") {
+		t.Fatalf("expected renderScreen to include dux tree branch glyph └─")
+	} else if strings.Contains(screen, "\n") {
+		t.Fatalf("expected renderScreen to use explicit cursor positioning instead of raw newlines (broken when OPOST is off)")
+	} else {
+		// Sixel, dux glyphs, and raw-mode cursor positioning verified
+	}
+}
+
+func TestTUIRTFAndPDFAndDirectoryAndLargeImagePreviews(t *testing.T) {
+	// 1. RTF plain-text extraction
+	rtfSample := []byte(`{\rtf1\ansi\deff0{\fonttbl{\f0 Helvetica;}}{\colortbl;\red0\green0\blue0;}Hello\~World!\par Second line with \u8212? dash and \'e9 accent.\par}`)
+	if !isRTFFile("notes.rtf", "text", rtfSample) {
+		t.Fatalf("expected notes.rtf to be detected as RTF")
+	} else {
+		rtfText := formatRTFPreview(rtfSample)
+		if !strings.Contains(rtfText, "Hello World!") || !strings.Contains(rtfText, "Second line with — dash and é accent.") || strings.Contains(rtfText, "Helvetica") {
+			t.Fatalf("unexpected RTF preview output: %q", rtfText)
+		} else {
+			// RTF extraction verified
+		}
+	}
+
+	// 2. PDF metadata + FlateDecode stream text extraction
+	var zbuf bytes.Buffer
+	zw := zlib.NewWriter(&zbuf)
+	_, _ = zw.Write([]byte("BT /F1 12 Tf (Quarterly Revenue Report) Tj T* (Total: $42,000) Tj ET"))
+	_ = zw.Close()
+	var pdfBuf bytes.Buffer
+	pdfBuf.WriteString("%PDF-1.7\n1 0 obj << /Type /Page >> endobj\n2 0 obj << /Title (Annual Summary) /Author (Ada) /URI (https://example.com/report) >> endobj\n3 0 obj << /Filter /FlateDecode >>\nstream\n")
+	pdfBuf.Write(zbuf.Bytes())
+	pdfBuf.WriteString("\nendstream\nendobj\n%%EOF\n")
+	if !isPDFFile("report.pdf", "pdf", pdfBuf.Bytes()) {
+		t.Fatalf("expected report.pdf to be detected as PDF")
+	} else {
+		pdfOut := formatPDFPreview(pdfBuf.Bytes())
+		if !strings.Contains(pdfOut, "PDF 1.7") || !strings.Contains(pdfOut, "Annual Summary") || !strings.Contains(pdfOut, "Quarterly Revenue Report") || !strings.Contains(pdfOut, "https://example.com/report") {
+			t.Fatalf("unexpected PDF preview output: %q", pdfOut)
+		} else {
+			// PDF extraction verified
+		}
+	}
+
+	// 3. Directory contents list preview
+	dirOut := formatDirectoryPreview("project", []Resource{
+		{Name: "src", Kind: "directory", Size: 0},
+		{Name: "main.go", Kind: "text", Size: 2048},
+	})
+	if !strings.Contains(dirOut, "Directory: project") || !strings.Contains(dirOut, "src/") || !strings.Contains(dirOut, "main.go") || !strings.Contains(dirOut, "2.0 KB") {
+		t.Fatalf("unexpected directory preview output: %q", dirOut)
+	} else {
+		// directory preview verified
+	}
+
+	// 4. PNG & JPEG encoding + decoding + half-block rendering
+	img := image.NewNRGBA(image.Rect(0, 0, 64, 48))
+	for y := 0; y < 48; y++ {
+		for x := 0; x < 64; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: uint8(x * 4), G: uint8(y * 5), B: 180, A: 200})
+		}
+	}
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatalf("png encode failed: %v", err)
+	} else {
+		decPNG, fmtPNG, decErr := decodeImageBytes(pngBuf.Bytes())
+		if decErr != nil || fmtPNG != "png" || decPNG.Bounds().Dx() != 64 {
+			t.Fatalf("png decode failed: fmt=%q err=%v", fmtPNG, decErr)
+		} else {
+			// PNG decode verified
+		}
+	}
+	var jpgBuf bytes.Buffer
+	if err := jpeg.Encode(&jpgBuf, img, &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatalf("jpeg encode failed: %v", err)
+	} else {
+		decJPG, fmtJPG, decErr := decodeImageBytes(jpgBuf.Bytes())
+		if decErr != nil || fmtJPG != "jpeg" || decJPG.Bounds().Dx() != 64 {
+			t.Fatalf("jpeg decode failed: fmt=%q err=%v", fmtJPG, decErr)
+		} else {
+			// JPEG decode verified
+		}
+	}
+}

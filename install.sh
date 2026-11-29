@@ -30,7 +30,12 @@ install_executable datatree "$INSTALL_LIBEXEC/datatree"
 ln -sfn ../libexec/datatree "$INSTALL_BIN/datatree.new"
 mv -f "$INSTALL_BIN/datatree.new" "$INSTALL_BIN/datatree"
 
+ln -sfn ../libexec/datatree "$INSTALL_BIN/dt.new"
+mv -f "$INSTALL_BIN/dt.new" "$INSTALL_BIN/dt"
+
 echo "Installed single binary to $INSTALL_LIBEXEC/datatree"
 echo "Installed launcher symlink to $INSTALL_BIN/datatree"
+echo "Installed TUI launcher symlink to $INSTALL_BIN/dt"
 echo ""
-echo "Run with: $INSTALL_BIN/datatree"
+echo "Run browser UI with: $INSTALL_BIN/datatree"
+echo "Run terminal UI with: $INSTALL_BIN/dt"
