@@ -425,7 +425,7 @@
     }
 
     function hasContentBytes(resource) {
-      return !isAction(resource.kind) && resource.kind !== 'error' && (resource.readable || filterCatalog.has(resource.kind) || ['archive', 'zip', 'file', 'text', 'json', 'image', 'pdf', 'html', 'csv', 'tsv', 'diff'].includes(resource.kind));
+      return !isAction(resource.kind) && !['error', 'aws', 'kubernetes', 'github', 'git', 'hardware', 'usb'].includes(resource.kind) && (resource.readable || filterCatalog.has(resource.kind) || ['archive', 'zip', 'file', 'text', 'json', 'image', 'pdf', 'html', 'csv', 'tsv', 'diff'].includes(resource.kind));
     }
 
     function driverForFilename(name) {

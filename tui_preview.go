@@ -18,6 +18,16 @@ const (
 	maxPreviewHexBytes  = 4096
 )
 
+// isMountStateKind reports kinds whose handle bytes are a driver mount state, not content.
+func isMountStateKind(kind string) bool {
+	switch kind {
+	case "aws", "kubernetes", "github", "git", "hardware", "usb":
+		return true
+	default:
+		return false
+	}
+}
+
 func isPlausiblyText(b []byte) bool {
 	if len(b) == 0 {
 		return true

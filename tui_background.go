@@ -161,7 +161,8 @@ func startBackgroundPreview(ctx context.Context, store *Store, node *TUINode, re
 		if isTUIAudioAction(n) {
 			eventChan <- TUIEvent{Type: "preview_loaded", ReqID: rID, NodeID: n.ID, PreviewKind: "text", PreviewText: n.Name}
 			return
-		} else if n.Kind == "directory" {
+		} else if n.Kind == "directory" || isMountStateKind(n.Kind) {
+			listDriver, _ := driverForKind(n.Kind)
 			var resources []Resource
 			if len(n.Children) > 0 {
 				resources = make([]Resource, 0, len(n.Children))
@@ -174,13 +175,13 @@ func startBackgroundPreview(ctx context.Context, store *Store, node *TUINode, re
 					})
 				}
 			} else if store != nil {
-				loaded, loadErr := store.loadDriverForHandle("directory_driver", n.Handle)
+				loaded, loadErr := store.loadDriverForHandle(listDriver, n.Handle)
 				if loadErr != nil {
 					eventChan <- TUIEvent{
 						Type:   "preview_failed",
 						ReqID:  rID,
 						NodeID: n.ID,
-						Error:  fmt.Sprintf("cannot list directory %s: %v", n.Name, loadErr),
+						Error:  fmt.Sprintf("cannot list %s: %v", n.Name, loadErr),
 					}
 					return
 				} else {
