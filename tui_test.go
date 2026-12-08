@@ -40,6 +40,26 @@ func TestTUIPlainArchivePathMatching(t *testing.T) {
 	}
 }
 
+func TestTUIPinnedCursorPath(t *testing.T) {
+	targetURL := "s3://delivery/report/?profile=reader&region=us-east-1"
+	start, err := prepareTUIPath(filterTUICLIArgs([]string{"--tui", "-pin", targetURL}))
+	if err != nil || start.pinnedURL != targetURL || len(start.steps) != 0 || start.s3 != nil || start.root != "" {
+		t.Fatalf("expected a pinned location with no startup walk, got %+v (%v)", start, err)
+	}
+	store := NewStore()
+	store.pinnedURL = start.pinnedURL
+	state := newTUIState(store, "Locations", 80, 24, false)
+	folder := &TUINode{ID: "pin", Name: targetURL, Expanded: true}
+	file := &TUINode{ID: "file", Name: "report.txt", ParentID: folder.ID}
+	folder.Children = []*TUINode{file}
+	state.rootNodes, state.selectedID = []*TUINode{folder}, file.ID
+	rebuildFlatList(state)
+	reopened, err := prepareTUIPath([]string{cursorTUIPath(state)})
+	if err != nil || reopened.pinnedURL != targetURL || len(reopened.steps) != 2 || reopened.steps[1].name != file.Name {
+		t.Fatalf("reopened pinned cursor path = %+v, error %v", reopened, err)
+	}
+}
+
 func TestTUIAudioActionNodes(t *testing.T) {
 	state := newTUIState(NewStore(), "test", 80, 24, false)
 	audio := &TUINode{ID: "sample", Name: "sample.wav", Kind: "audio", Expanded: true, Handle: ChildHandle{Hid: "sample"}}

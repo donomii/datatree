@@ -9,6 +9,47 @@ import (
 	"datahumper/drivers_go/driverlib"
 )
 
+func TestPinnedS3Resources(t *testing.T) {
+	folder := "s3://old@delivery-bucket/archive//a%2Bb/reports/?profile=reader&region=us-east-1"
+	row, err := S3PinResource(folder)
+	if err != nil || row.Name != folder || row.Kind != "aws" || row.Readable {
+		t.Fatalf("expected pinned folder row for %q, got %+v, %v", folder, row, err)
+	}
+	raw, err := ReadS3Pin(folder, 0, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := parseMountState(raw)
+	if err != nil || state.View != viewS3Pin || state.Profile != "reader" || state.Region != "us-east-1" ||
+		state.Identifier != "delivery-bucket" || state.Key != "archive//a+b/reports/" {
+		t.Fatalf("unexpected pinned S3 state %s: %v", raw, err)
+	}
+	slice, err := ReadS3Pin(folder, 3, 7)
+	if err != nil || string(slice) != string(raw[3:10]) {
+		t.Fatalf("expected %q for pinned descriptor range, got %q, %v", raw[3:10], slice, err)
+	}
+	for _, rawURL := range []string{"s3://delivery-bucket", "s3://delivery-bucket/", "s3://reader@delivery-bucket/key%2F"} {
+		row, err := S3PinResource(rawURL)
+		if err != nil || row.Kind != "aws" {
+			t.Fatalf("expected folder row for %q, got %+v, %v", rawURL, row, err)
+		}
+	}
+	object := "s3://reader@delivery-bucket/a%3Fb%23c.json"
+	row, err = S3PinResource(object)
+	if err != nil || row.Name != object || row.Kind != "json" || !row.Readable || row.Size != -1 {
+		t.Fatalf("expected readable JSON object row for %q, got %+v, %v", object, row, err)
+	}
+	state, err = parseS3Pin(object)
+	if err != nil || state.Key != "a?b#c.json" || state.Profile != "reader" {
+		t.Fatalf("unexpected object state for %q: %+v, %v", object, state, err)
+	}
+	for _, invalid := range []string{"s3:///no-bucket", "s3://p:pass@delivery-bucket/", "s3://delivery-bucket/?profile=p%2Fq", "s3://delivery-bucket/%00"} {
+		if _, err := S3PinResource(invalid); err == nil {
+			t.Fatalf("expected pinned S3 URL %q to fail validation", invalid)
+		}
+	}
+}
+
 func TestAWSHierarchyAndActionsUseExactCommands(t *testing.T) {
 	fakePath := filepath.Join(t.TempDir(), "fake-aws")
 	script := `#!/bin/sh

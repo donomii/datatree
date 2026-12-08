@@ -25,17 +25,19 @@
     [NSApp setMainMenu:mainMenu];
 }
 
-- (NSString *)firstCLIArgumentTarget {
+- (NSArray<NSString *> *)CLIArguments {
     NSArray<NSString *> *args = [[NSProcessInfo processInfo] arguments];
     for (NSUInteger i = 1; i < args.count; i++) {
         NSString *arg = args[i];
         if ([arg hasPrefix:@"-psn_"] || [arg hasPrefix:@"-Apple"] || [arg hasPrefix:@"-NS"]) {
             // Ignore macOS LaunchServices and Cocoa launch flags.
+        } else if ([arg isEqualToString:@"-pin"] || [arg isEqualToString:@"--pin"]) {
+            return [args subarrayWithRange:NSMakeRange(i, args.count - i)];
         } else {
-            return arg;
+            return @[arg];
         }
     }
-    return nil;
+    return @[];
 }
 
 - (NSString *)normalizeOpenedURL:(NSURL *)url {
@@ -150,7 +152,7 @@
         if (target != nil && target.length > 0) {
             task.arguments = @[target];
         } else {
-            task.arguments = @[];
+            task.arguments = [self CLIArguments];
         }
         task.environment = [self childEnvironment];
 
@@ -213,7 +215,7 @@
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     [self setupMenuBar];
     self.hasLaunched = YES;
-    NSString *target = self.pendingTarget ?: [self firstCLIArgumentTarget];
+    NSString *target = self.pendingTarget;
     self.pendingTarget = nil;
     [self launchDatatreeWithTarget:target];
 }

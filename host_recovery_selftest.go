@@ -1,11 +1,55 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"net/url"
+	"os"
 	"path/filepath"
 )
 
+func checkPinnedRecovery(directory string) error {
+	pin := (&url.URL{Scheme: "file", Path: directory}).String()
+	first := NewStore()
+	defer first.stopDrivers()
+	first.pinnedURL = pin
+	resources, err := first.loadRootDriver()
+	if err != nil {
+		return err
+	}
+	if _, err := findResource(resources, "HOME", "directory"); err != nil {
+		return err
+	}
+	pinned, err := findResourceHandle(first, resources, pin, "directory")
+	if err != nil {
+		return err
+	}
+	children, err := first.loadDriverForHandle("directory_driver", pinned)
+	if err != nil {
+		return err
+	}
+	note, err := findResourceHandle(first, children, "note.txt", "text")
+	if err != nil {
+		return err
+	}
+	expected, err := os.ReadFile(filepath.Join(directory, "note.txt"))
+	if err != nil {
+		return err
+	}
+	restarted := NewStore()
+	defer restarted.stopDrivers()
+	restarted.recoveryKey = first.recoveryKey
+	got, err := restarted.serveChildRange(note, 0, -1)
+	if err != nil || !bytes.Equal(got, expected) {
+		return fmt.Errorf("recovering note.txt under pin %q: expected %q, got %q: %v", pin, expected, got, err)
+	}
+	return nil
+}
+
 func checkRestartRecovery(directory string) error {
+	if err := checkPinnedRecovery(directory); err != nil {
+		return err
+	}
 	key := filepath.Join(directory, "recovery", "key")
 	first, err := openRecoveryStore(key)
 	switch {

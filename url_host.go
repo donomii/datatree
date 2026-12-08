@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	rootdriver "datahumper/drivers_go/root_driver"
 	urldriver "datahumper/drivers_go/url_driver"
 )
 
@@ -161,6 +162,18 @@ func filterCLIArgs(args []string) []string {
 		}
 	}
 	return filtered
+}
+
+func parsePinArgs(args []string) ([]string, string, error) {
+	switch {
+	case len(args) == 0 || (args[0] != "-pin" && args[0] != "--pin"):
+		return args, "", nil
+	case len(args) != 2:
+		return nil, "", fmt.Errorf("%s expects one URL to show at the top level, got %d arguments: %q", args[0], len(args)-1, args[1:])
+	default:
+		pin, err := rootdriver.PinnedResource(args[1])
+		return nil, pin.Name, err
+	}
 }
 
 func isAllowedOpenURLDriver(driver string) bool {

@@ -23,10 +23,11 @@ type tuiPathStep struct {
 }
 
 type tuiStartPath struct {
-	root  string
-	steps []tuiPathStep
-	plain bool
-	s3    *url.URL
+	root      string
+	pinnedURL string
+	steps     []tuiPathStep
+	plain     bool
+	s3        *url.URL
 }
 
 func cursorTUIPath(state *TUIState) string {
@@ -50,6 +51,8 @@ func cursorTUIPath(state *TUIState) string {
 	params := url.Values{}
 	if state.pathRoot != "" {
 		params.Set("root", state.pathRoot)
+	} else if len(steps) > 0 && state.store != nil && steps[0].name == state.store.pinnedURL && state.store.pinnedURL != "" {
+		params.Set("pin", state.store.pinnedURL)
 	}
 	names := make([]string, len(steps))
 	for i, step := range steps {
@@ -76,6 +79,15 @@ func parseTUIPath(raw string) (tuiStartPath, error) {
 		return tuiStartPath{}, fmt.Errorf("invalid dt path query: %w", err)
 	}
 	target := tuiStartPath{root: params.Get("root")}
+	if params.Has("pin") {
+		if target.root != "" {
+			return tuiStartPath{}, fmt.Errorf("dt path cannot combine directory or HTTP root %q with pinned URL %q", target.root, params.Get("pin"))
+		}
+		_, target.pinnedURL, err = parsePinArgs([]string{"-pin", params.Get("pin")})
+		if err != nil {
+			return tuiStartPath{}, err
+		}
+	}
 	if path == "" {
 		return target, nil
 	}
@@ -99,6 +111,10 @@ func parseTUIPath(raw string) (tuiStartPath, error) {
 }
 
 func prepareTUIPath(args []string) (tuiStartPath, error) {
+	args, pinnedURL, err := parsePinArgs(args)
+	if err != nil || pinnedURL != "" {
+		return tuiStartPath{pinnedURL: pinnedURL}, err
+	}
 	switch len(args) {
 	case 0:
 		return tuiStartPath{}, nil

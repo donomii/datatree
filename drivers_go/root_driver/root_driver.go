@@ -113,10 +113,12 @@ func Run() {
 
 	var rootDir string
 	var rootURL string
+	var pin pinnedLocation
 	var locations map[string]string
 	var resources []driverlib.Resource
-	switch len(os.Args) {
-	case 1:
+	withPin := len(os.Args) == 3 && os.Args[1] == "-pin"
+	switch {
+	case len(os.Args) == 1 || withPin:
 		var locationErr error
 		resources, locations, locationErr = listRootLocations()
 		switch {
@@ -126,7 +128,7 @@ func Run() {
 			return
 		default:
 		}
-	case 2:
+	case len(os.Args) == 2:
 		if urldriver.IsHTTPURL(os.Args[1]) {
 			parsedURL, urlErr := urldriver.ValidateURL(os.Args[1])
 			if urlErr != nil {
@@ -140,7 +142,7 @@ func Run() {
 			rootDir = os.Args[1]
 		}
 	default:
-		fmt.Fprintf(os.Stderr, "Failed to select the root directory: expected zero or one directory argument, got %d arguments\n", len(os.Args)-1)
+		fmt.Fprintf(os.Stderr, "Failed to select the root: expected a directory, URL, -pin URL, or no argument; got %q\n", os.Args[1:])
 		enc.Encode(driverlib.ResourcesMsg{Resources: nil})
 		return
 	}
@@ -206,7 +208,15 @@ func Run() {
 		fmt.Fprintf(os.Stderr, "Root driver skipping hardware and usb entries: %v\n", systemProfilerErr)
 	}
 
-	if rootURL != "" {
+	if withPin {
+		var err error
+		pin, err = parsePinnedLocation(os.Args[2])
+		if err != nil {
+			resources = append([]driverlib.Resource{{Name: err.Error(), Kind: "error"}}, resources...)
+		} else {
+			resources = append([]driverlib.Resource{pin.resource}, resources...)
+		}
+	} else if rootURL != "" {
 		resources = append([]driverlib.Resource{{Name: rootURL, Kind: "url", Size: int64(len(rootURL)), Key: urlEntryKey, Readable: true}}, resources...)
 	} else {
 		// Directory and location-browser modes emit no root URL entry.
@@ -242,6 +252,9 @@ func Run() {
 		default:
 		}
 		switch {
+		case req.Child == PinnedEntryKey && pin.resource.Key == PinnedEntryKey:
+			pin.serveRange(enc, req)
+			continue
 		case req.Child == kubernetesEntryKey:
 			// Virtual kubernetes entry: serve the root mount state so the
 			// kubernetes driver starts at its context list

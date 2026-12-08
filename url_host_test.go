@@ -86,6 +86,27 @@ func TestSelectOpenURLDriver(t *testing.T) {
 	}
 }
 
+func TestPinStartupArgument(t *testing.T) {
+	for _, target := range []string{"s3://delivery/folder/?profile=reader&region=us-east-1", "k8s://dev/default/pods",
+		"file://" + t.TempDir(), "https://example.org/report.json"} {
+		remaining, pin, err := parsePinArgs([]string{"-pin", target})
+		if err != nil || len(remaining) != 0 || pin != target {
+			t.Errorf("pin %q: got remaining %q, URL %q, error %v", target, remaining, pin, err)
+		}
+	}
+	for _, args := range [][]string{{"-pin"}, {"-pin", ""}, {"-pin", "https://example.org", "extra"},
+		{"-pin", t.TempDir()}, {"-pin", "file://" + filepath.Join(t.TempDir(), "absent")}, {"-pin", "ftp://example.org"}} {
+		if _, _, err := parsePinArgs(args); err == nil {
+			t.Errorf("accepted invalid pin arguments %q", args)
+		}
+	}
+	target := "https://example.org"
+	remaining, pin, err := parsePinArgs([]string{target})
+	if err != nil || pin != "" || len(remaining) != 1 || remaining[0] != target {
+		t.Errorf("ordinary launch %q: got remaining %q, pin %q, error %v", target, remaining, pin, err)
+	}
+}
+
 func TestResolveRootTargetAcceptsS3K8sAndFileTargets(t *testing.T) {
 	rootDir, rootURL, s3Err := resolveRootTarget([]string{"s3://my-bucket/path/to/file.json"})
 	if s3Err != nil {

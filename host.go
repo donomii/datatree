@@ -248,6 +248,7 @@ type Store struct {
 
 	rootDirectory string
 	rootURL       string
+	pinnedURL     string
 	savedState    *SavedStateStore
 
 	// driver processes by name
@@ -737,6 +738,8 @@ func (s *Store) loadRootDriver() (resources []Resource, err error) {
 
 	var proc *driverProc
 	switch {
+	case s.rootDirectory == "" && s.pinnedURL != "":
+		proc, err = startDriver("root_driver", "-pin", s.pinnedURL)
 	case s.rootDirectory == "":
 		proc, err = startDriver("root_driver")
 	default:
@@ -1100,7 +1103,11 @@ func main() {
 	default:
 	}
 
-	rootDirectory, rootURL, err := resolveRootTarget(filterCLIArgs(os.Args[1:]))
+	targetArgs, pinnedURL, pinErr := parsePinArgs(filterCLIArgs(os.Args[1:]))
+	if pinErr != nil {
+		logRootDirectoryFailure(pinErr)
+	}
+	rootDirectory, rootURL, err := resolveRootTarget(targetArgs)
 	switch {
 	case err != nil:
 		logRootDirectoryFailure(err)
@@ -1114,13 +1121,16 @@ func main() {
 	}
 	store.rootDirectory = rootDirectory
 	store.rootURL = rootURL
+	store.pinnedURL = pinnedURL
 	savedStore, savedErr := openSavedStateStore()
 	switch {
 	case savedErr != nil:
 		log.Printf("Saved bookmarks and recents disabled: %v", savedErr)
 	default:
 		store.savedState = savedStore
-		if rootURL != "" {
+		if pinnedURL != "" {
+			_, _ = savedStore.recordRecent(SavedEntryRequest{Label: pinnedURL, URL: pinnedURL})
+		} else if rootURL != "" {
 			_, _ = savedStore.recordRecent(SavedEntryRequest{Label: rootURL, URL: rootURL})
 		} else if rootDirectory != "" {
 			_, _ = savedStore.recordRecent(SavedEntryRequest{Label: rootDirectory, URL: "file://" + rootDirectory, Kind: "directory"})
