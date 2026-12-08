@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	_ "embed"
 	"encoding/base64"
 	"fmt"
 	"os"
@@ -11,6 +12,54 @@ import (
 
 	"datahumper/drivers_go/driverlib"
 )
+
+//go:embed testdata/rows.snappy.parquet
+var parquetFixture []byte
+
+func checkParquetBrowsing(store *Store) error {
+	resources, err := loadFixtureDriver(store, "auto_driver", parquetFixture)
+	if err != nil {
+		return err
+	}
+	file, err := findResourceHandle(store, resources, "[detected document]", "parquet")
+	if err != nil {
+		return err
+	}
+	driver, _ := driverForKind(file.Kind)
+	contents, err := store.loadDriverForHandle(driver, file)
+	if err != nil {
+		return err
+	}
+	if _, err := findResource(contents, "[schema]", "text"); err != nil {
+		return err
+	}
+	source, err := findResourceHandle(store, contents, "[source bytes]", "raw")
+	if err != nil {
+		return err
+	}
+	raw, err := store.serveChildRange(source, 0, -1)
+	if err != nil || !bytes.Equal(raw, parquetFixture) {
+		return fmt.Errorf("Parquet source: got %d bytes and error %v, expected the original %d bytes", len(raw), err, len(parquetFixture))
+	}
+	page, err := findResourceHandleContaining(store, contents, "row group 2", "ndjson")
+	if err != nil {
+		return err
+	}
+	rows, err := store.loadDriverForHandle("ndjson_driver", page)
+	if err != nil {
+		return err
+	}
+	row, err := findResourceHandle(store, rows, "[line 2]", "json")
+	if err != nil {
+		return err
+	}
+	fields, err := store.loadDriverForHandle("json_driver", row)
+	if err != nil {
+		return err
+	}
+	_, err = findResource(fields, "id: 9007199254743042", "kv")
+	return err
+}
 
 func gzipFixture(raw []byte, name string) ([]byte, error) {
 	var buffer bytes.Buffer
@@ -100,6 +149,9 @@ func checkFormatsComposition(store *Store, handle ChildHandle) error {
 }
 
 func checkAdditionalFilters(store *Store, directory string) error {
+	if err := checkParquetBrowsing(store); err != nil {
+		return fmt.Errorf("browsing Parquet: %w", err)
+	}
 	// Every advertised embedded filter must preserve even rejected input bytes.
 	input := []byte("exact bytes\x00\xff\r\n")
 	for _, format := range driverlib.AdditionalFilters() {

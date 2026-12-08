@@ -317,6 +317,8 @@ func kindFromContentType(header string) (string, bool) {
 				return "csv", true
 			case "text/tab-separated-values":
 				return "tsv", true
+			case "application/vnd.apache.parquet":
+				return "parquet", true
 			case "application/xml", "text/xml", "image/svg+xml":
 				return "xml", true
 			case "application/yaml", "text/yaml", "application/x-yaml", "text/x-yaml":
