@@ -26,8 +26,15 @@ func validPageToken(token string) bool {
 
 func validateS3State(state mountState) error {
 	switch {
-	case !validProfile(state.Profile) || !validRegion(state.Region) || !validS3Bucket(state.Identifier) || state.TypeName != "" || state.Operation != "s3-buckets" || !validS3Key(state.Key) || !validPageToken(state.Token):
+	case !validS3Bucket(state.Identifier) || state.TypeName != "" || state.Operation != "s3-buckets" || !validS3Key(state.Key) || !validPageToken(state.Token):
 		return fmt.Errorf("invalid S3 browsing state: expected profile, region, bucket, key or prefix and pagination token")
+	case state.View == viewS3Pin:
+		if (state.Profile != "" && !validProfile(state.Profile)) || (state.Region != "" && !validRegion(state.Region)) || state.Token != "" {
+			return fmt.Errorf("invalid pinned S3 target for bucket %q: profile=%q region=%q token=%q", state.Identifier, state.Profile, state.Region, state.Token)
+		}
+		return nil
+	case !validProfile(state.Profile) || !validRegion(state.Region):
+		return fmt.Errorf("invalid S3 profile %q or region %q for bucket %q", state.Profile, state.Region, state.Identifier)
 	case state.View == viewS3Object && (state.Key == "" || state.Token != ""):
 		return fmt.Errorf("invalid S3 object state: expected a non-empty key and no pagination token")
 	default:
@@ -80,6 +87,10 @@ func listS3Objects(config awsConfig, state mountState) ([]driverlib.Resource, ma
 		return nil, nil, err
 	default:
 	}
+	return s3ListingResources(state, out)
+}
+
+func s3ListingResources(state mountState, out []byte) ([]driverlib.Resource, map[string][]byte, error) {
 	var response struct {
 		Contents []struct {
 			Key  string

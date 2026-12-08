@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"datahumper/drivers_go/driverlib"
+	rootdriver "datahumper/drivers_go/root_driver"
 )
 
 //go:embed web/speedsearch.js
@@ -165,6 +166,23 @@ func isSearchableContainerKind(kind string) bool {
 	}
 }
 
+func (s *Store) searchMayExpand(handleID string) bool {
+	handle, known := s.getHandle(handleID)
+	route := handle.Route
+	if !known {
+		recovered, err := openRoute(s.recoveryKey, handleID)
+		if err != nil {
+			return false
+		}
+		route = &recovered
+	}
+	if route == nil || len(route.Steps) == 0 {
+		return true
+	}
+	root := route.Steps[0]
+	return root.Key != rootdriver.PinnedEntryKey || strings.HasPrefix(strings.ToLower(root.Name), "file://")
+}
+
 func (s *searchSession) recordMatch(path []SearchPathNode, res Resource) {
 	if len(s.matches) >= s.maxResults {
 		s.truncated = true
@@ -256,7 +274,7 @@ func (s *searchSession) materializeDirChain(chain []searchDirStep) ([]SearchPath
 
 func (s *searchSession) isFilesystemDirectoryHandle(handleID string) (string, bool) {
 	h, err := s.store.resolveHandle(handleID)
-	if err != nil {
+	if err != nil || (h.Kind != "directory" && h.Kind != "git") {
 		return "", false
 	} else if h.DriverName != "root_driver" && !strings.HasPrefix(h.DriverName, "directory_driver_") {
 		return "", false
@@ -462,6 +480,9 @@ func (s *Store) searchResources(ctx context.Context, req SearchRequest) SearchRe
 
 		var queue []searchQueueItem
 		enqueueHandle := func(hid string) {
+			if !s.searchMayExpand(hid) {
+				return
+			}
 			h, err := s.resolveHandle(hid)
 			if err != nil {
 				return
@@ -502,7 +523,7 @@ func (s *Store) searchResources(ctx context.Context, req SearchRequest) SearchRe
 					} else {
 						// Root item did not match directly; descend if searchable.
 					}
-					if r.Handle == "" {
+					if r.Handle == "" || !s.searchMayExpand(r.Handle) {
 						continue
 					} else if r.Kind == "directory" || (r.Kind == "git" && r.Name != ".") {
 						if dirPath, ok := session.isFilesystemDirectoryHandle(r.Handle); ok {

@@ -347,12 +347,15 @@ func runTUIMain(args []string) {
 	} else {
 		defer store.stopDrivers()
 	}
+	store.pinnedURL = target.pinnedURL
 	savedStore, savedErr := openSavedStateStore()
 	if savedErr != nil {
 		// bookmarks disabled
 	} else {
 		store.savedState = savedStore
-		if filepath.IsAbs(target.root) {
+		if target.pinnedURL != "" {
+			_, _ = savedStore.recordRecent(SavedEntryRequest{Label: target.pinnedURL, URL: target.pinnedURL})
+		} else if filepath.IsAbs(target.root) {
 			_, _ = savedStore.recordRecent(SavedEntryRequest{Label: target.root, URL: "file://" + target.root, Kind: "directory"})
 		} else if target.root != "" {
 			_, _ = savedStore.recordRecent(SavedEntryRequest{Label: target.root, URL: target.root})

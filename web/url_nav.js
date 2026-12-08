@@ -530,7 +530,10 @@ window.openTreeURL = async function openTreeURL(rawURL, statusElement, selectedD
     } else {
       status.className = 'meta';
       try {
-        if (parsed.scheme === 's3') {
+        if (rootEntries.some(entry => entry.name === parsed.raw && entry.handle)) {
+          await walkTreeSegments(rootEntries, [parsed.raw], false, status, 'Locations', selectedDriver);
+          status.textContent = `Opened ${parsed.raw}`;
+        } else if (parsed.scheme === 's3') {
           await openS3InTree(parsed, rootEntries, status, selectedDriver);
         } else if (parsed.scheme === 'file') {
           await openFileInTree(parsed, rootEntries, status, selectedDriver);

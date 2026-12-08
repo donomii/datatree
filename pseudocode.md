@@ -25,7 +25,10 @@ Store:
 ## Host startup
 
 ```
-root_directory, root_url = resolved directory path / containing directory and validated URL (s3://, k8s://, file://, http://, https://; ignoring macOS -psn_* launch args)
+when launched with -pin URL or --pin URL:
+    validate the URL, retain it as pinned_url, and open Locations
+otherwise:
+    root_directory, root_url = resolved directory path / containing directory and validated URL (s3://, k8s://, file://, http://, https://; ignoring macOS -psn_* launch args)
 store = NewStore()
 store.root_directory = root_directory
 store.root_url       = root_url
@@ -82,7 +85,13 @@ function driverLoop(proc, on_range):
 
 ```
 function loadRootDriver():
-    if store.root_directory is empty:
+    if opening Locations with a pinned_url:
+        proc = startDriver("root_driver", "-pin", pinned_url)
+        list the usual locations with the pinned URL as the first resource
+        on expansion, read the target with its native driver
+        for S3, list the exact prefix or read the object directly using the specified profile,
+            or try configured profiles until one succeeds, carrying it into child resources
+    else if store.root_directory is empty:
         proc = startDriver("root_driver")
     else:
         proc = startDriver("root_driver", store.root_directory)

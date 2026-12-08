@@ -156,7 +156,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 	func startServer() {
 		let process = Process()
 		process.executableURL = executable
-		process.arguments = []
+		if let pin = CommandLine.arguments.firstIndex(where: { $0 == "-pin" || $0 == "--pin" }) {
+			process.arguments = Array(CommandLine.arguments[pin...])
+		} else {
+			process.arguments = []
+		}
 		process.environment = environment
 		process.currentDirectoryURL = URL(fileURLWithPath: NSHomeDirectory())
 		let pipe = Pipe()
@@ -203,6 +207,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 		if stopping {
 			appendLog(log, "server pid \(finished.processIdentifier) stopped with status \(finished.terminationStatus)")
 			NSApp.reply(toApplicationShouldTerminate: true)
+		} else if serverURL == nil, let args = finished.arguments, !args.isEmpty {
+			failLaunch("Datatree could not open \(args.joined(separator: " ")) and exited with status \(finished.terminationStatus). The server error is in the log.")
 		} else {
 			appendLog(log, "ERROR: server pid \(finished.processIdentifier) exited with status \(finished.terminationStatus) (reason \(finished.terminationReason.rawValue)), expected it to keep serving until Datatree.app quits; restarting in \(restartDelaySeconds) s")
 			DispatchQueue.main.asyncAfter(deadline: .now() + restartDelaySeconds) { [weak self] in

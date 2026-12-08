@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	rootdriver "datahumper/drivers_go/root_driver"
 	urldriver "datahumper/drivers_go/url_driver"
 )
 
@@ -220,6 +221,9 @@ func (s *Store) restoreHandle(id string) (ChildHandle, error) {
 	defer func() { s.recoveryGate <- struct{}{} }()
 	worker := NewStore()
 	worker.recoveryKey, worker.rootDirectory = s.recoveryKey, route.Root
+	if route.Steps[0].Key == rootdriver.PinnedEntryKey {
+		worker.pinnedURL = route.Steps[0].Name
+	}
 	transferred := false
 	defer func() {
 		switch {
