@@ -234,6 +234,7 @@ POST /api/autoLoad { handle, kind }:
         "html"                -> "html_driver"
         "csv"                 -> "csv_driver"
         "tsv"                 -> "tsv_driver"
+        "parquet"             -> "parquet_driver"
         "file"                -> "auto_driver"
         additional byte kind  -> matching catalog driver
         "kubernetes"          -> "kubernetes_driver"
@@ -646,6 +647,13 @@ SQLite:
     list tables, rows and exact typed cell payloads, including binary BLOBs
     serialize table/row containers as validated datatree-bytes-v1 bundles
     reject provider/action kinds when opening bundles
+
+Parquet:
+    recognize a .parquet suffix or a matching file header and footer with a valid metadata length
+    retain the source bytes and read the schema and row group counts
+    show ranges of rows within each group
+    when a range is opened, read its rows and expose them as JSON Lines
+    report decoding errors at the affected file or range
 
 Lance:
     require a version 2 footer ending in LANC

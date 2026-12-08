@@ -2,6 +2,7 @@ package driverlib
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"strings"
 	"unicode/utf8"
@@ -55,6 +56,7 @@ func FilterCatalog() []FilterInfo {
 		{"html_driver", "html", "Read HTML source, title and links without executing the document.", []string{".html", ".htm"}, true},
 		{"csv_driver", "csv", "Browse comma-separated headings and string-valued rows as JSON.", []string{".csv"}, true},
 		{"tsv_driver", "tsv", "Browse tab-separated headings and string-valued rows as JSON.", []string{".tsv", ".tab"}, true},
+		{"parquet_driver", "parquet", "Browse the Parquet schema, row counts, and pages of records.", []string{".parquet"}, false},
 	}
 	return append(filters, AdditionalFilters()...)
 }
@@ -106,6 +108,8 @@ func DetectKind(raw []byte) string {
 		return "mp4"
 	case len(raw) >= 40 && string(raw[len(raw)-4:]) == "LANC":
 		return "lance"
+	case hasParquetFooter(raw):
+		return "parquet"
 	case bytes.HasPrefix(trimmed, []byte("-----BEGIN ")):
 		return "pem"
 	case json.Valid(trimmed):
@@ -121,6 +125,14 @@ func DetectKind(raw []byte) string {
 	default:
 		return "raw"
 	}
+}
+
+func hasParquetFooter(raw []byte) bool {
+	if len(raw) <= 12 || string(raw[:4]) != "PAR1" || string(raw[len(raw)-4:]) != "PAR1" {
+		return false
+	}
+	footerSize := int64(binary.LittleEndian.Uint32(raw[len(raw)-8:]))
+	return footerSize > 0 && footerSize <= int64(len(raw)-12)
 }
 
 // AudioMIME identifies recognized audio headers without inferring audio from

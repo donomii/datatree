@@ -98,6 +98,18 @@ func TestAudioDetectionAndFilter(t *testing.T) {
 	}
 }
 
+func TestParquetDetection(t *testing.T) {
+	if got := driverlib.KindForName("delivery.snappy.PARQUET"); got != "parquet" {
+		t.Errorf("compressed Parquet filename classified as %q", got)
+	}
+	if got := driverlib.DetectKind(parquetFixture); got != "parquet" {
+		t.Errorf("Parquet file signature classified as %q", got)
+	}
+	if got := driverlib.DetectKind([]byte("PAR1 is a file signature: PAR1")); got != "text" {
+		t.Errorf("ordinary text mentioning PAR1 classified as %q", got)
+	}
+}
+
 func TestFormatCatalogAndRouting(t *testing.T) {
 	store := NewStore()
 	defer store.stopDrivers()

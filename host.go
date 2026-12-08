@@ -37,6 +37,7 @@ import (
 	k8sservicedriver "datahumper/drivers_go/k8s_service_driver"
 	k8sworkloaddriver "datahumper/drivers_go/k8s_workload_driver"
 	kubernetesdriver "datahumper/drivers_go/kubernetes_driver"
+	parquetdriver "datahumper/drivers_go/parquet_driver"
 	pdfdriver "datahumper/drivers_go/pdf_driver"
 	rootdriver "datahumper/drivers_go/root_driver"
 	systemprofilerdriver "datahumper/drivers_go/system_profiler_driver"
@@ -51,9 +52,9 @@ const defaultAddr = "127.0.0.1:0"
 //go:embed web/index.html
 var webIndex []byte
 
-var driverNames = extendedFilterNames([]string{"root_driver", "directory_driver", "git_driver", "github_driver", "aws_driver", "system_profiler_driver", "url_driver", "diff_driver", "zip_driver", "text_driver", "kubernetes_driver", "json_driver", "k8s_pod_driver", "k8s_workload_driver", "k8s_service_driver", "k8s_configmap_driver", "k8s_node_driver", "image_driver", "pdf_driver", "html_driver", "csv_driver", "tsv_driver"})
+var driverNames = extendedFilterNames([]string{"root_driver", "directory_driver", "git_driver", "github_driver", "aws_driver", "system_profiler_driver", "url_driver", "diff_driver", "zip_driver", "text_driver", "kubernetes_driver", "json_driver", "k8s_pod_driver", "k8s_workload_driver", "k8s_service_driver", "k8s_configmap_driver", "k8s_node_driver", "image_driver", "pdf_driver", "html_driver", "csv_driver", "tsv_driver", "parquet_driver"})
 
-var uploadDriverNames = extendedFilterNames([]string{"diff_driver", "zip_driver", "text_driver", "json_driver", "image_driver", "pdf_driver", "html_driver", "csv_driver", "tsv_driver"})
+var uploadDriverNames = extendedFilterNames([]string{"diff_driver", "zip_driver", "text_driver", "json_driver", "image_driver", "pdf_driver", "html_driver", "csv_driver", "tsv_driver", "parquet_driver"})
 
 // defaultIdleTimeout is how long a driver session may go without serving a
 // request before the idle sweep stops it. DATATREE_IDLE_TIMEOUT overrides it.
@@ -987,6 +988,8 @@ func driverForKind(kind string) (string, bool) {
 		return "csv_driver", true
 	case "tsv":
 		return "tsv_driver", true
+	case "parquet":
+		return "parquet_driver", true
 	case "text":
 		return "text_driver", true
 	case "file":
@@ -1056,6 +1059,8 @@ func runEmbeddedDriver(driverName string, args []string) {
 		csvdriver.Run()
 	case "tsv_driver":
 		tsvdriver.Run()
+	case "parquet_driver":
+		parquetdriver.Run()
 	case "url_driver":
 		urldriver.Run()
 	default:
