@@ -147,18 +147,24 @@ func listWorkflowRun(config githubConfig, state mountState) ([]driverlib.Resourc
 		return nil, nil, err
 	default:
 	}
+	return workflowRunResources(state, out)
+}
+
+func workflowRunResources(state mountState, out []byte) ([]driverlib.Resource, map[string][]byte, error) {
 	var detail workflowRunSummary
 	switch err := json.Unmarshal(out, &detail); {
 	case err != nil:
 		return nil, nil, fmt.Errorf("cannot parse GitHub workflow run %d for repository %q: expected a JSON object, got %d bytes with error: %v", state.RunID, state.Repository, len(out), err)
-	case detail.Status != "queued" && detail.Status != "in_progress" && detail.Status != "completed":
-		return nil, nil, fmt.Errorf("cannot browse GitHub workflow run %d for repository %q: expected status queued, in_progress or completed, got %q", state.RunID, state.Repository, detail.Status)
+	case strings.TrimSpace(detail.Status) == "":
+		return nil, nil, fmt.Errorf("cannot browse GitHub workflow run %d for repository %q: missing workflow status", state.RunID, state.Repository)
 	default:
 	}
 	resources, children, listErr := driverlib.ListGenericJSON(out)
 	switch {
 	case listErr != nil:
 		return nil, nil, listErr
+	case !workflowRunCanCancel(detail.Status) && detail.Status != "completed":
+		return driverlib.RetainSource(resources, children, out)
 	default:
 	}
 	actionsState, stateErr := encodeMountState(mountState{View: viewRunActions, Repository: state.Repository, RunID: state.RunID, State: detail.Status})
@@ -170,6 +176,15 @@ func listWorkflowRun(config githubConfig, state mountState) ([]driverlib.Resourc
 	resources = append([]driverlib.Resource{{Name: runActionsEntryName, Kind: "github", Size: 0}}, resources...)
 	children[runActionsEntryName] = actionsState
 	return driverlib.RetainSource(resources, children, out)
+}
+
+func workflowRunCanCancel(status string) bool {
+	switch status {
+	case "queued", "in_progress", "waiting", "pending", "requested":
+		return true
+	default:
+		return false
+	}
 }
 
 func listWorkflowRunActions(state mountState) ([]driverlib.Resource, map[string][]byte, error) {
@@ -185,14 +200,14 @@ func listWorkflowRunActions(state mountState) ([]driverlib.Resource, map[string]
 		resources = append(resources, driverlib.Resource{Name: name, Kind: kind, Size: int64(len(target))})
 		children[name] = target
 	}
-	switch state.State {
-	case "queued", "in_progress":
+	switch {
+	case workflowRunCanCancel(state.State):
 		addActionResource("Cancel workflow run", actionRunCancel)
-	case "completed":
+	case state.State == "completed":
 		addActionResource("Rerun all jobs", actionRunRerun)
 		addActionResource("Rerun failed jobs", actionRunRerunFailed)
 	default:
-		return nil, nil, fmt.Errorf("cannot list GitHub workflow actions for repository %q run %d: expected queued, in_progress or completed, got %q", state.Repository, state.RunID, state.State)
+		return nil, nil, fmt.Errorf("no workflow actions for repository %q run %d in state %q", state.Repository, state.RunID, state.State)
 	}
 	return resources, children, nil
 }

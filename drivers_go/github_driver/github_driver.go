@@ -173,8 +173,8 @@ func validateMountState(state mountState) error {
 			return err
 		case state.RunID <= 0:
 			return fmt.Errorf("invalid GitHub workflow run id %d for repository %q: expected a positive integer", state.RunID, state.Repository)
-		case state.View == viewRunActions && state.State != "queued" && state.State != "in_progress" && state.State != "completed":
-			return fmt.Errorf("invalid GitHub workflow run action state %q for repository %q run %d: expected queued, in_progress or completed", state.State, state.Repository, state.RunID)
+		case state.View == viewRunActions && !workflowRunCanCancel(state.State) && state.State != "completed":
+			return fmt.Errorf("no workflow actions for repository %q run %d in state %q", state.Repository, state.RunID, state.State)
 		case state.View == viewRun && state.State != "":
 			return fmt.Errorf("invalid GitHub workflow run state field %q: the run detail view expects no state field", state.State)
 		case state.URL != "" || state.Branch != "" || state.IsDraft:

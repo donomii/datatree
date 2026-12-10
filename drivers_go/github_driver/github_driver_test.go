@@ -1,9 +1,43 @@
 package githubdriver
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
+
+func TestWorkflowStatusDetailsAndActions(t *testing.T) {
+	run := mountState{View: viewRun, Repository: "example/repo", RunID: 99}
+	for _, status := range []string{"requested", "waiting", "pending", "future_status"} {
+		raw := []byte(`{"status":"` + status + `","jobs":[{"name":"build"}]}`)
+		resources, children, err := workflowRunResources(run, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := resources[len(resources)-1]
+		if source.Name != "[source bytes]" || string(children[source.Key]) != string(raw) {
+			t.Fatalf("%s: lost workflow details", status)
+		}
+		var actions mountState
+		encoded, ok := children[runActionsEntryName]
+		if status == "future_status" {
+			if ok {
+				t.Fatalf("unexpected actions for %s: %s", status, encoded)
+			}
+			continue
+		}
+		if err := json.Unmarshal(encoded, &actions); err != nil {
+			t.Fatal(err)
+		}
+		if err := validateMountState(actions); err != nil {
+			t.Fatal(err)
+		}
+		rows, _, err := listWorkflowRunActions(actions)
+		if err != nil || len(rows) != 1 || rows[0].Kind != actionRunCancel {
+			t.Fatalf("actions for %s: got %+v, %v", status, rows, err)
+		}
+	}
+}
 
 func invocationPanics(args []string) (panicked bool) {
 	defer func() {
