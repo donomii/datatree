@@ -3,12 +3,72 @@ package filters
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/pem"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"datahumper/drivers_go/driverlib"
 )
+
+func TestXMLSourceEncodingAndFragments(t *testing.T) {
+	utf16Bytes := func(order binary.AppendByteOrder, text string) []byte {
+		var data []byte
+		for _, unit := range utf16.Encode([]rune(text)) {
+			data = order.AppendUint16(data, unit)
+		}
+		return data
+	}
+	const fragment = "<x note='é'>café &amp; tea</x>"
+	const utf16Document = "<?xml version='1.0' encoding='UTF-16'?><r>😀" + fragment + "</r>"
+	const latin1Fragment = "<x note='\xe9'>caf\xe9 &amp; tea</x>"
+	for _, test := range []struct {
+		name     string
+		document []byte
+		child    []byte
+	}{
+		{"UTF-8 BOM", []byte("\ufeff<r>😀" + fragment + "</r>"), []byte(fragment)},
+		{"UTF-16LE", utf16Bytes(binary.LittleEndian, "\ufeff"+utf16Document), utf16Bytes(binary.LittleEndian, fragment)},
+		{"UTF-16BE", utf16Bytes(binary.BigEndian, "\ufeff"+utf16Document), utf16Bytes(binary.BigEndian, fragment)},
+		{"Latin-1", []byte("<?xml version='1.0' encoding='ISO-8859-1'?><r>\xe9" + latin1Fragment + "</r>"), []byte(latin1Fragment)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := driverlib.DetectKind(test.document); got != "xml" {
+				t.Fatalf("detected %s, expected xml", got)
+			}
+			rows, children, err := driverlib.WithSource(listXML)(test.document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if source := childBytes(t, rows, children, "[source bytes]"); !bytes.Equal(source, test.document) {
+				t.Fatalf("source bytes changed: %x", source)
+			}
+			child := childBytes(t, rows, children, "x")
+			if !bytes.Equal(child, test.child) {
+				t.Fatalf("element bytes: got %x, expected %x", child, test.child)
+			}
+			for _, row := range rows {
+				if row.Name == "x" {
+					parse, ok := Parser(ChildDriver("xml_driver", row.Key))
+					if !ok {
+						t.Fatal("missing XML fragment parser")
+					}
+					fields, values, err := parse(child)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got := string(childBytes(t, fields, values, "[text]")); got != "café & tea" {
+						t.Fatalf("element text: %q", got)
+					}
+					if got := string(childBytes(t, fields, values, "@note")); got != "é" {
+						t.Fatalf("attribute text: %q", got)
+					}
+				}
+			}
+		})
+	}
+}
 
 func childBytes(t *testing.T, resources []driverlib.Resource, children map[string][]byte, name string) []byte {
 	t.Helper()

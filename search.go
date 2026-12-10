@@ -137,8 +137,8 @@ func matchesSearchTokens(name string, kind string, tokens []string) bool {
 	}
 }
 
-func isSearchSkippedRootVirtual(store *Store, r Resource) bool {
-	if store.rootDirectory == "" && r.Kind == "directory" && r.Name == "/" {
+func isSearchSkippedRootVirtual(locations bool, r Resource) bool {
+	if locations && r.Kind == "directory" && r.Name == "/" {
 		// In location-browser mode, avoid walking the entire OS root unless explicitly opened.
 		return true
 	} else {
@@ -194,7 +194,7 @@ func (s *searchSession) loadDirChildrenCached(handleID string) ([]Resource, erro
 		if err != nil {
 			return nil, err
 		} else {
-			children, loadErr := s.store.loadDriverForHandle("directory_driver", h)
+			children, loadErr := s.store.loadChildListing("directory_driver", h, true)
 			if loadErr != nil {
 				return nil, loadErr
 			} else {
@@ -254,11 +254,22 @@ func (s *searchSession) materializeDirChain(chain []searchDirStep) ([]SearchPath
 	}
 }
 
+func isLocalDirectoryHandle(h ChildHandle) bool {
+	if h.Kind != "directory" && h.Kind != "git" {
+		return false
+	}
+	if h.Route != nil && len(h.Route.Steps) > 0 {
+		driver := h.Route.Steps[len(h.Route.Steps)-1].Driver
+		return driver == "root_driver" || driver == "directory_driver"
+	}
+	return h.DriverName == "root_driver" || strings.HasPrefix(h.DriverName, "directory_driver_")
+}
+
 func (s *searchSession) isFilesystemDirectoryHandle(handleID string) (string, bool) {
 	h, err := s.store.resolveHandle(handleID)
 	if err != nil {
 		return "", false
-	} else if h.DriverName != "root_driver" && !strings.HasPrefix(h.DriverName, "directory_driver_") {
+	} else if !isLocalDirectoryHandle(h) {
 		return "", false
 	} else {
 		rawPath, rangeErr := s.store.serveChildRange(h, 0, -1)
@@ -401,7 +412,7 @@ func (s *searchSession) expandContainerNode(ctx context.Context, item searchQueu
 				return
 			} else {
 				s.containers++
-				children, loadErr := s.store.loadDriverForHandle(driver, h)
+				children, loadErr := s.store.loadChildListing(driver, h, true)
 				if loadErr != nil {
 					return
 				} else {
@@ -438,6 +449,13 @@ func (s *searchSession) expandContainerNode(ctx context.Context, item searchQueu
 }
 
 func (s *Store) searchResources(ctx context.Context, req SearchRequest) SearchResponse {
+	s.mu.RLock()
+	roots := s.rootResources
+	s.mu.RUnlock()
+	return s.searchResourceRoots(ctx, req, roots, s.rootDirectory == "")
+}
+
+func (s *Store) searchResourceRoots(ctx context.Context, req SearchRequest, roots []Resource, locations bool) SearchResponse {
 	tokens := strings.Fields(strings.ToLower(req.Query))
 	resp := SearchResponse{
 		Query:   req.Query,
@@ -489,11 +507,8 @@ func (s *Store) searchResources(ctx context.Context, req SearchRequest) SearchRe
 				enqueueHandle(hid)
 			}
 		} else {
-			s.mu.RLock()
-			roots := append([]Resource(nil), s.rootResources...)
-			s.mu.RUnlock()
 			for _, r := range roots {
-				if isSearchSkippedRootVirtual(s, r) {
+				if isSearchSkippedRootVirtual(locations, r) {
 					continue
 				} else {
 					session.scanned++

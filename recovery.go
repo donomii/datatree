@@ -148,7 +148,7 @@ func openRoute(key []byte, token string) (handleRoute, error) {
 	switch err := json.Unmarshal(raw, &route); {
 	case err != nil:
 		return route, fmt.Errorf("invalid resource recovery route: %v", err)
-	case route.Version != 1 || len(route.Steps) == 0 || route.Steps[0].Driver != "root_driver" || (route.Root != "" && !filepath.IsAbs(route.Root) && !urldriver.IsHTTPURL(route.Root)):
+	case route.Version != 1 || len(route.Steps) == 0 || route.Steps[0].Driver != "root_driver" || (route.Root != "" && !filepath.IsAbs(route.Root) && !urldriver.IsHTTPURL(route.Root) && !isS3URL(route.Root)):
 		return route, fmt.Errorf("invalid resource recovery route: expected version 1, root driver and absolute root directory or URL")
 	default:
 	}

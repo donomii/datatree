@@ -5,6 +5,10 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -182,7 +186,7 @@ func checkTUICursorPath(fixtureDir string, archive *TUINode) error {
 	}
 	store := NewStore()
 	defer store.stopDrivers()
-	resources, err := loadTUIPathRoot(store, start.root)
+	resources, err := loadTUIPathRoot(store, &start)
 	if err != nil {
 		return err
 	}
@@ -190,6 +194,56 @@ func checkTUICursorPath(fixtureDir string, archive *TUINode) error {
 	node, err := walkTUIPath(context.Background(), store, roots, start)
 	if err != nil || node == nil || node.Name != child.Name || node.ParentID == "" {
 		return fmt.Errorf("dt path did not restore the archive child: %v", err)
+	}
+	state.store = store
+	opened := make(chan TUIEvent, 1)
+	handleOpenURL(state, filepath.Join(fixtureDir, archive.Name, child.Name), opened)
+	var event TUIEvent
+	select {
+	case event = <-opened:
+	case <-time.After(5 * time.Second):
+		return fmt.Errorf("terminal Open URL / Path did not finish opening %q: %s", child.Name, state.statusMessage)
+	}
+	selected := findNodeByID(event.PathNodes, event.NodeID)
+	if event.Type != "root_loaded" || event.Error != "" || selected == nil || selected.Name != child.Name || selected.ParentID == "" {
+		return fmt.Errorf("terminal Open URL / Path did not select %q inside %q: %s", child.Name, archive.Name, event.Error)
+	}
+	previous, existed := os.LookupEnv("DATATREE_ALLOW_PRIVATE_IPS")
+	if err := os.Setenv("DATATREE_ALLOW_PRIVATE_IPS", "1"); err != nil {
+		return err
+	}
+	defer func() {
+		if existed {
+			os.Setenv("DATATREE_ALLOW_PRIVATE_IPS", previous)
+		} else {
+			os.Unsetenv("DATATREE_ALLOW_PRIVATE_IPS")
+		}
+	}()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"nested":{"current-document":"visible"}}`)
+	}))
+	defer server.Close()
+	target := server.URL + "/document.json"
+	handleOpenURL(state, target, opened)
+	latest := <-opened
+	if latest.Error != "" {
+		return fmt.Errorf("terminal open %s: %s", target, latest.Error)
+	}
+	preview := make(chan TUIEvent, 2)
+	defer cancelPendingPreview(state)
+	handleTUIEvent(state, latest, preview)
+	handleTUIEvent(state, event, preview)
+	if state.pathRoot != target {
+		return fmt.Errorf("stale navigation restored %q after opening %q", state.pathRoot, target)
+	}
+	if raw, err := store.serveChildRange(selected.Handle, 0, 5); err != nil || string(raw) != "inner" {
+		return fmt.Errorf("previous terminal view lost its active handle: got %q, %v", raw, err)
+	}
+	applySpeedsearch(state, "current-document", opened)
+	search := <-opened
+	if search.Type != "search_matches" || len(search.Matches) != 1 || !strings.Contains(search.Matches[0].Resource.Name, "current-document") {
+		return fmt.Errorf("terminal search under %s missed the nested field: %+v", target, search.Matches)
 	}
 	return nil
 }

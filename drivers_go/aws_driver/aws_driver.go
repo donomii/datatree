@@ -88,6 +88,8 @@ func buildAWSView(raw []byte) ([]driverlib.Resource, map[string][]byte, error) {
 	default:
 	}
 	switch state.View {
+	case viewS3URL:
+		return listS3URL(config, state)
 	case viewS3Objects:
 		return listS3Objects(config, state)
 	case viewData:
@@ -158,7 +160,7 @@ func parseMountState(raw []byte) (mountState, error) {
 
 func validateMountState(state mountState) error {
 	switch state.View {
-	case viewS3Objects, viewS3Object:
+	case viewS3Objects, viewS3Object, viewS3URL:
 		return validateS3State(state)
 	case viewData:
 		return validateDataState(state)
@@ -224,7 +226,7 @@ func validateMountState(state mountState) error {
 	}
 }
 
-func listProfiles(config awsConfig) ([]driverlib.Resource, map[string][]byte, error) {
+func configuredProfiles(config awsConfig) ([]string, []byte, error) {
 	out, err := runReadOnlyAWS(config, profileListArgs())
 	switch {
 	case err != nil:
@@ -237,19 +239,24 @@ func listProfiles(config awsConfig) ([]driverlib.Resource, map[string][]byte, er
 		switch {
 		case profile == "":
 			continue
+		case !validProfile(profile):
+			return nil, nil, fmt.Errorf("cannot list AWS profiles: profile %q has an unsupported name", profile)
 		default:
 			profiles = append(profiles, profile)
 		}
 	}
 	sort.Strings(profiles)
+	return profiles, out, nil
+}
+
+func listProfiles(config awsConfig) ([]driverlib.Resource, map[string][]byte, error) {
+	profiles, out, err := configuredProfiles(config)
+	if err != nil {
+		return nil, nil, err
+	}
 	resources := []driverlib.Resource{}
 	children := map[string][]byte{}
 	for _, profile := range profiles {
-		switch {
-		case !validProfile(profile):
-			return nil, nil, fmt.Errorf("cannot list AWS profiles: profile %q has an unsupported name", profile)
-		default:
-		}
 		state, stateErr := encodeMountState(mountState{View: viewProfile, Profile: profile})
 		switch {
 		case stateErr != nil:

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	awsdriver "datahumper/drivers_go/aws_driver"
 	"datahumper/drivers_go/driverlib"
 	urldriver "datahumper/drivers_go/url_driver"
 )
@@ -23,10 +24,11 @@ type tuiPathStep struct {
 }
 
 type tuiStartPath struct {
-	root  string
-	steps []tuiPathStep
-	plain bool
-	s3    *url.URL
+	input   string
+	session string
+	root    string
+	steps   []tuiPathStep
+	plain   bool
 }
 
 func cursorTUIPath(state *TUIState) string {
@@ -126,7 +128,8 @@ func prepareTUIPath(args []string) (tuiStartPath, error) {
 			return target, fmt.Errorf("invalid dt startup URL %q: expected a host and optional path: %v", raw, err)
 		}
 		if strings.EqualFold(parsed.Scheme, "s3") {
-			target.s3 = parsed
+			target.root = parsed.String()
+			return target, nil
 		} else {
 			target.steps = append(target.steps, tuiPathStep{name: "kubernetes"}, tuiPathStep{name: parsed.Host})
 		}
@@ -168,8 +171,27 @@ func tuiPlainSteps(path, separator string) []tuiPathStep {
 	return result
 }
 
-func loadTUIPathRoot(store *Store, root string) ([]Resource, error) {
+func loadTUIPathRoot(store *Store, target *tuiStartPath) ([]Resource, error) {
+	root := target.root
 	switch {
+	case isS3URL(root):
+		if !target.plain {
+			resource, err := awsdriver.S3URLResource(root)
+			if err != nil {
+				return nil, err
+			}
+			return []Resource{store.s3ResourceHandle(resource)}, nil
+		}
+		resource, remaining, err := store.openS3Resource(root)
+		if err != nil {
+			return nil, err
+		}
+		target.root = resource.Name
+		target.steps = []tuiPathStep{{name: resource.Name}}
+		for _, name := range remaining {
+			target.steps = append(target.steps, tuiPathStep{name: name})
+		}
+		return []Resource{resource}, nil
 	case urldriver.IsHTTPURL(root):
 		parsed, err := urldriver.ValidateURL(root)
 		if err != nil {
@@ -187,19 +209,18 @@ func loadTUIPathRoot(store *Store, root string) ([]Resource, error) {
 		if err != nil {
 			return nil, err
 		}
+		target.root = fetched.FinalURL
 		return store.loadDriverForBlob(driver, id)
-	case root == "":
-		return store.loadRootDriver()
-	case !filepath.IsAbs(root):
+	case root != "" && !filepath.IsAbs(root):
 		return nil, fmt.Errorf("dt path root must be an absolute directory or an HTTP URL: %q", root)
-	default:
+	case root != "":
 		info, err := os.Stat(root)
 		if err != nil || !info.IsDir() {
 			return nil, fmt.Errorf("expected an existing dt root directory %q: %v", root, err)
 		}
-		store.rootDirectory = root
-		return store.loadRootDriver()
 	}
+	target.session = newID("tui-root")
+	return store.loadRootSession(target.session, root)
 }
 
 func addExplicitTUIFile(store *Store, roots []*TUINode, target tuiStartPath) []*TUINode {
@@ -216,7 +237,7 @@ func addExplicitTUIFile(store *Store, roots []*TUINode, target tuiStartPath) []*
 		return roots
 	}
 	kind := driverlib.KindForName(step.name)
-	handle := store.addHandle(ChildHandle{Name: step.name, ChildName: step.name, Kind: kind, Size: info.Size(), DriverName: "root_driver"})
+	handle := store.addHandle(ChildHandle{Name: step.name, ChildName: step.name, Kind: kind, Size: info.Size(), DriverName: target.session})
 	return append(roots, buildTUINodesFromResources([]Resource{{Name: step.name, Kind: kind, Size: info.Size(), Handle: handle, Readable: true}}, "")...)
 }
 
@@ -224,19 +245,7 @@ func walkTUIPath(ctx context.Context, store *Store, roots []*TUINode, target tui
 	steps := target.steps
 	siblings := roots
 	var last *TUINode
-	if target.s3 != nil {
-		var err error
-		last, err = openTUIS3Bucket(ctx, store, roots, target.s3)
-		switch {
-		case err != nil || len(steps) == 0:
-			return last, err
-		default:
-			siblings, err = expandTUIPathNode(ctx, store, last, "")
-			if err != nil {
-				return last, err
-			}
-		}
-	}
+
 	for len(steps) > 0 {
 		if err := ctx.Err(); err != nil {
 			return last, err
@@ -268,6 +277,15 @@ func walkTUIPath(ctx context.Context, store *Store, roots []*TUINode, target tui
 			if err != nil {
 				return last, err
 			}
+		}
+	}
+	if target.plain && isS3URL(target.root) && last != nil && last.Kind == "aws" {
+		children, err := expandTUIPathNode(ctx, store, last, "")
+		if err != nil {
+			return last, err
+		}
+		if len(children) == 1 && children[0].Kind == "error" {
+			return last, fmt.Errorf("cannot open %s: %s", target.root, children[0].Name)
 		}
 	}
 	return last, nil
@@ -321,76 +339,4 @@ func expandTUIPathNode(ctx context.Context, store *Store, node *TUINode, overrid
 	node.Expanded = true
 	node.ViewDriver = override
 	return node.Children, nil
-}
-
-func openTUIS3Bucket(ctx context.Context, store *Store, roots []*TUINode, target *url.URL) (*TUINode, error) {
-	root := matchTUINode(roots, "aws", 0)
-	if root == nil {
-		return nil, fmt.Errorf("AWS browsing is unavailable")
-	}
-	profiles, err := expandTUIPathNode(ctx, store, root, "")
-	if err != nil {
-		return root, err
-	}
-	profileName := target.Query().Get("profile")
-	switch {
-	case profileName != "":
-	case target.User != nil:
-		profileName = target.User.Username()
-	default:
-		profileName = "default"
-	}
-	profile := matchTUINode(profiles, profileName, 0)
-	if profile == nil {
-		return root, fmt.Errorf("AWS profile %q not found", profileName)
-	}
-	children, err := expandTUIPathNode(ctx, store, profile, "")
-	if err != nil {
-		return profile, err
-	}
-	region := target.Query().Get("region")
-	if region == "" {
-		region = "us-east-1"
-		for _, node := range children {
-			if value, ok := strings.CutPrefix(node.Name, "region: "); ok && value != "" {
-				region = value
-				break
-			}
-		}
-	}
-	last := profile
-	for _, name := range []string{"[regions and resources]", region, "[service catalog]", "S3 buckets"} {
-		node := matchTUINode(children, name, 0)
-		if node == nil && name == region {
-			for _, candidate := range children {
-				if strings.HasPrefix(candidate.Name, region+" ") {
-					node = candidate
-					break
-				}
-			}
-		}
-		if node == nil {
-			return last, fmt.Errorf("S3 path component %q not found", name)
-		}
-		last = node
-		children, err = expandTUIPathNode(ctx, store, node, "")
-		if err != nil {
-			return last, err
-		}
-	}
-	for page := 0; page < 200; page++ {
-		if bucket := matchTUINode(children, target.Host, 0); bucket != nil {
-			return bucket, nil
-		}
-		next := matchTUINode(children, "[next page]", 0)
-		if next == nil {
-			break
-		}
-		last = next
-		children, err = expandTUIPathNode(ctx, store, next, "")
-		if err != nil {
-			return last, err
-		}
-	}
-	return last, fmt.Errorf("S3 bucket %q not found in %s/%s", target.Host, profileName, region)
 }

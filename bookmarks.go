@@ -8,10 +8,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/gofrs/flock"
 )
 
 //go:embed web/bookmarks.js
@@ -73,8 +76,7 @@ type DeleteBookmarkRequest struct {
 }
 
 type SavedStateStore struct {
-	dir  string
-	gate chan struct{}
+	dir string
 }
 
 func resolveDatatreeConfigDir() (string, error) {
@@ -104,11 +106,16 @@ func openSavedStateStoreAt(dir string) (*SavedStateStore, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, fmt.Errorf("cannot create Datatree state directory %q: %v", dir, err)
 	} else {
-		return &SavedStateStore{
-			dir:  dir,
-			gate: make(chan struct{}, 1),
-		}, nil
+		return &SavedStateStore{dir: dir}, nil
 	}
+}
+
+func (s *SavedStateStore) lockEntries(filename string) (*flock.Flock, error) {
+	lock := flock.New(filepath.Join(s.dir, filename+".lock"))
+	if err := lock.Lock(); err != nil {
+		return nil, fmt.Errorf("cannot lock saved entries at %q: %w", lock.Path(), err)
+	}
+	return lock, nil
 }
 
 func newSavedID() (string, error) {
@@ -187,36 +194,82 @@ func (s *SavedStateStore) readEntriesLocked(filename string) ([]SavedEntry, erro
 		} else if payload.Entries == nil {
 			return []SavedEntry{}, nil
 		} else {
+			for i := range payload.Entries {
+				entry := &payload.Entries[i]
+				canonical := savedFileURL(*entry)
+				if entry.Label == entry.URL {
+					entry.Label = canonical
+				}
+				entry.URL = canonical
+			}
 			return payload.Entries, nil
 		}
 	}
 }
 
-func (s *SavedStateStore) writeEntriesLocked(filename string, entries []SavedEntry) error {
-	if err := os.MkdirAll(s.dir, 0700); err != nil {
-		return fmt.Errorf("cannot create directory %q for %s: %v", s.dir, filename, err)
-	} else {
-		payload := savedFilePayload{Version: savedStoreFormatVersion, Entries: entries}
-		encoded, err := json.MarshalIndent(payload, "", "  ")
-		if err != nil {
-			return fmt.Errorf("cannot encode %s JSON: %v", filename, err)
-		} else {
-			target := filepath.Join(s.dir, filename)
-			tempPath := target + ".tmp"
-			if writeErr := os.WriteFile(tempPath, append(encoded, '\n'), 0600); writeErr != nil {
-				return fmt.Errorf("cannot write temporary state file %q: %v", tempPath, writeErr)
-			} else if renameErr := os.Rename(tempPath, target); renameErr != nil {
-				return fmt.Errorf("cannot commit state file %q: %v", target, renameErr)
-			} else {
-				return nil
-			}
-		}
+func savedFileURL(entry SavedEntry) string {
+	rawPath, local := strings.CutPrefix(entry.URL, "file://")
+	if !local || !strings.HasPrefix(rawPath, "/") {
+		return entry.URL
 	}
+	if entry.Kind == "directory" && entry.Label == rawPath {
+		return localFileURL(rawPath)
+	}
+	path := entry.Path
+	if len(path) > 0 && path[0].Kind == "directory" && (path[0].Name == "HOME" || path[0].Name == "/") {
+		path = path[1:]
+	}
+	if len(path) == 0 {
+		return entry.URL
+	}
+	names := make([]string, len(path))
+	for i, step := range path {
+		names[i] = strings.TrimRight(step.Name, "/")
+	}
+	suffix := "/" + strings.Join(names, "/")
+	if !strings.HasSuffix(rawPath, suffix) {
+		return entry.URL
+	}
+	// Older entries stored the literal path. Only reinterpret it when the saved row names agree.
+	parsed, err := url.Parse(entry.URL)
+	if err == nil && parsed.RawQuery == "" && !parsed.ForceQuery && parsed.Fragment == "" && strings.HasSuffix(parsed.Path, suffix) {
+		return parsed.String()
+	}
+	return localFileURL(rawPath)
+}
+
+func (s *SavedStateStore) writeEntriesLocked(filename string, entries []SavedEntry) error {
+	payload := savedFilePayload{Version: savedStoreFormatVersion, Entries: entries}
+	encoded, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return fmt.Errorf("cannot encode %s JSON: %w", filename, err)
+	}
+	target := filepath.Join(s.dir, filename)
+	temp, err := os.CreateTemp(s.dir, filename+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("cannot create temporary state file for %q: %w", target, err)
+	}
+	defer os.Remove(temp.Name())
+	_, writeErr := temp.Write(append(encoded, '\n'))
+	closeErr := temp.Close()
+	if writeErr != nil {
+		return fmt.Errorf("cannot write temporary state file %q: %w", temp.Name(), writeErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("cannot close temporary state file %q: %w", temp.Name(), closeErr)
+	}
+	if err := os.Rename(temp.Name(), target); err != nil {
+		return fmt.Errorf("cannot commit state file %q: %w", target, err)
+	}
+	return nil
 }
 
 func (s *SavedStateStore) listBookmarks() ([]SavedEntry, error) {
-	s.gate <- struct{}{}
-	defer func() { <-s.gate }()
+	lock, err := s.lockEntries(bookmarksFileName)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
 	return s.readEntriesLocked(bookmarksFileName)
 }
 
@@ -225,8 +278,11 @@ func (s *SavedStateStore) addBookmark(req SavedEntryRequest) (SavedEntry, []Save
 	if normErr != nil {
 		return SavedEntry{}, nil, normErr
 	} else {
-		s.gate <- struct{}{}
-		defer func() { <-s.gate }()
+		lock, err := s.lockEntries(bookmarksFileName)
+		if err != nil {
+			return SavedEntry{}, nil, err
+		}
+		defer lock.Close()
 		entries, err := s.readEntriesLocked(bookmarksFileName)
 		if err != nil {
 			return SavedEntry{}, nil, err
@@ -277,8 +333,11 @@ func (s *SavedStateStore) removeBookmark(req DeleteBookmarkRequest) ([]SavedEntr
 	if targetID == "" && targetKey == "path:null" && strings.TrimSpace(req.URL) == "" && len(req.Path) == 0 {
 		return nil, false, fmt.Errorf("cannot delete bookmark: expected an id, url, or path")
 	} else {
-		s.gate <- struct{}{}
-		defer func() { <-s.gate }()
+		lock, err := s.lockEntries(bookmarksFileName)
+		if err != nil {
+			return nil, false, err
+		}
+		defer lock.Close()
 		entries, err := s.readEntriesLocked(bookmarksFileName)
 		if err != nil {
 			return nil, false, err
@@ -308,8 +367,11 @@ func (s *SavedStateStore) removeBookmark(req DeleteBookmarkRequest) ([]SavedEntr
 }
 
 func (s *SavedStateStore) listRecents() ([]SavedEntry, error) {
-	s.gate <- struct{}{}
-	defer func() { <-s.gate }()
+	lock, err := s.lockEntries(recentsFileName)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
 	return s.readEntriesLocked(recentsFileName)
 }
 
@@ -318,8 +380,11 @@ func (s *SavedStateStore) recordRecent(req SavedEntryRequest) ([]SavedEntry, err
 	if normErr != nil {
 		return nil, normErr
 	} else {
-		s.gate <- struct{}{}
-		defer func() { <-s.gate }()
+		lock, err := s.lockEntries(recentsFileName)
+		if err != nil {
+			return nil, err
+		}
+		defer lock.Close()
 		entries, err := s.readEntriesLocked(recentsFileName)
 		if err != nil {
 			return nil, err
@@ -355,8 +420,11 @@ func (s *SavedStateStore) recordRecent(req SavedEntryRequest) ([]SavedEntry, err
 }
 
 func (s *SavedStateStore) clearRecents() error {
-	s.gate <- struct{}{}
-	defer func() { <-s.gate }()
+	lock, err := s.lockEntries(recentsFileName)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	return s.writeEntriesLocked(recentsFileName, []SavedEntry{})
 }
 

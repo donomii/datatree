@@ -25,6 +25,9 @@
       return clean[clean.length - 1].name;
     } else {
       const rootInfo = window.datatreeRootInfo || { rootDirectory: '', homeDirectory: '' };
+      if (/^s3:\/\//i.test(clean[0].name)) {
+        return clean.length === 1 ? clean[0].name : '';
+      }
       if (clean[0].name === 'aws' && clean[0].kind === 'aws' && clean.length >= 6) {
         const profile = clean[1].name;
         const regionsEntry = clean[2];
@@ -73,14 +76,14 @@
       } else if (clean[0].name === 'HOME' && clean[0].kind === 'directory' && rootInfo.homeDirectory) {
         const base = rootInfo.homeDirectory.replace(/\/+$/, '');
         const rel = clean.slice(1).map(seg => seg.name.replace(/\/+$/, ''));
-        return 'file://' + base + (rel.length > 0 ? '/' + rel.join('/') : '');
+        return 'file://' + (joinURLPath(base.split('/').concat(rel)) || '/');
       } else if (clean[0].name === '/' && clean[0].kind === 'directory') {
         const rel = clean.slice(1).map(seg => seg.name.replace(/\/+$/, ''));
-        return 'file:///' + rel.join('/');
+        return 'file:///' + joinURLPath(rel);
       } else if (rootInfo.rootDirectory) {
         const base = rootInfo.rootDirectory.replace(/\/+$/, '');
         const rel = clean.map(seg => seg.name.replace(/\/+$/, ''));
-        return 'file://' + base + '/' + rel.join('/');
+        return 'file://' + joinURLPath(base.split('/').concat(rel));
       } else {
         return '';
       }

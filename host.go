@@ -26,6 +26,7 @@ import (
 	csvdriver "datahumper/drivers_go/csv_driver"
 	diffdriver "datahumper/drivers_go/diff_driver"
 	directorydriver "datahumper/drivers_go/directory_driver"
+	"datahumper/drivers_go/filters"
 	gitdriver "datahumper/drivers_go/git_driver"
 	githubdriver "datahumper/drivers_go/github_driver"
 	htmldriver "datahumper/drivers_go/html_driver"
@@ -150,12 +151,13 @@ type AWSActionResponse struct {
 }
 
 type driverProc struct {
-	cmd    *exec.Cmd
-	enc    *json.Encoder
-	dec    *json.Decoder
-	stdin  io.WriteCloser
-	stdout io.ReadCloser
-	mu     sync.Mutex
+	cmd      *exec.Cmd
+	enc      *json.Encoder
+	dec      *json.Decoder
+	stdin    io.WriteCloser
+	stdout   io.ReadCloser
+	mu       sync.Mutex
+	children []Resource
 
 	// lastUsed is guarded by its own lock (not mu) because it is touched
 	// inside requestRange while mu is already held.
@@ -251,7 +253,8 @@ type Store struct {
 	savedState    *SavedStateStore
 
 	// driver processes by name
-	drivers map[string]*driverProc
+	drivers    map[string]*driverProc
+	childLoads map[string]chan struct{}
 
 	// root resources
 	rootResources []Resource
@@ -285,6 +288,7 @@ func NewStoreWithUploadLimits(maxUploadBytes int64, maxRetainedUploadBytes int64
 		blobs:                  map[string]uploadedBlob{},
 		handles:                map[string]ChildHandle{},
 		drivers:                map[string]*driverProc{},
+		childLoads:             map[string]chan struct{}{},
 		maxUploadBytes:         maxUploadBytes,
 		maxRetainedUploadBytes: maxRetainedUploadBytes,
 		uploadIdleTimeout:      uploadIdleTimeout,
@@ -733,19 +737,28 @@ func (s *Store) loadRootDriver() (resources []Resource, err error) {
 	if _, ok := s.getDriver("root_driver"); ok {
 		s.stopDriverWithBlobPolicy("root_driver", false)
 	}
-	s.setOrigin("root_driver", routeOrigin{Route: handleRoute{Version: 1, Root: s.rootDirectory}, Driver: "root_driver"})
+	resources, err = s.loadRootSession("root_driver", s.rootDirectory)
+	if err == nil {
+		s.mu.Lock()
+		s.rootResources = resources
+		s.mu.Unlock()
+	}
+	return resources, err
+}
 
+func (s *Store) loadRootSession(name, directory string) (resources []Resource, err error) {
 	var proc *driverProc
 	switch {
-	case s.rootDirectory == "":
+	case directory == "":
 		proc, err = startDriver("root_driver")
 	default:
-		proc, err = startDriver("root_driver", s.rootDirectory)
+		proc, err = startDriver("root_driver", directory)
 	}
 	if err != nil {
 		return nil, err
 	}
-	s.addDriver("root_driver", proc)
+	s.setOrigin(name, routeOrigin{Route: handleRoute{Version: 1, Root: directory}, Driver: "root_driver"})
+	s.addDriver(name, proc)
 
 	// DRIVER INIT FLOW:
 	// 1) Driver asks us for bytes (range).
@@ -780,7 +793,7 @@ func (s *Store) loadRootDriver() (resources []Resource, err error) {
 					ChildName:  resourceKey(r),
 					Size:       r.Size,
 					Kind:       r.Kind,
-					DriverName: "root_driver",
+					DriverName: name,
 				}
 				hid := s.addHandle(h)
 				resources = append(resources, Resource{
@@ -791,16 +804,35 @@ func (s *Store) loadRootDriver() (resources []Resource, err error) {
 					Readable: r.Readable,
 				})
 			}
-			s.mu.Lock()
-			s.rootResources = resources
-			s.mu.Unlock()
 			return resources, nil
 		}
 	}
 }
 
 // Load driver for a handle and return resource list
-func (s *Store) loadDriverForHandle(driverName string, handle ChildHandle) (resources []Resource, err error) {
+func (s *Store) loadDriverForHandle(driverName string, handle ChildHandle) ([]Resource, error) {
+	return s.loadChildListing(driverName, handle, false)
+}
+
+func (s *Store) beginChildLoad(name string) (chan struct{}, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if active, ok := s.childLoads[name]; ok {
+		return active, false
+	}
+	done := make(chan struct{})
+	s.childLoads[name] = done
+	return done, true
+}
+
+func (s *Store) endChildLoad(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	close(s.childLoads[name])
+	delete(s.childLoads, name)
+}
+
+func (s *Store) loadChildListing(driverName string, handle ChildHandle, forSearch bool) (resources []Resource, err error) {
 	handle, err = s.resolveHandle(handle.Hid)
 	switch {
 	case err != nil:
@@ -809,7 +841,23 @@ func (s *Store) loadDriverForHandle(driverName string, handle ChildHandle) (reso
 	}
 	// Use unique driver name for this instance
 	driverInstanceName := fmt.Sprintf("%s_%s", driverName, handle.Hid)
-	if _, ok := s.getDriver(driverInstanceName); ok {
+	if forSearch && handle.Route != nil {
+		// Live sources can change between searches. Refresh them in a separate session.
+		driverInstanceName += "/search"
+	}
+	for {
+		done, acquired := s.beginChildLoad(driverInstanceName)
+		if acquired {
+			break
+		}
+		<-done
+	}
+	defer s.endChildLoad(driverInstanceName)
+	if existing, ok := s.getDriver(driverInstanceName); ok {
+		if handle.Route == nil {
+			existing.touch()
+			return existing.children, nil
+		}
 		s.stopDriverWithBlobPolicy(driverInstanceName, false)
 	}
 	switch {
@@ -818,13 +866,18 @@ func (s *Store) loadDriverForHandle(driverName string, handle ChildHandle) (reso
 	default:
 	}
 
-	proc, err := startDriver(driverName)
+	proc, err := startDriver(filters.ChildDriver(driverName, handle.ChildName))
 	if err != nil {
 		return nil, err
 	}
 
 	s.addDriver(driverInstanceName, proc)
 
+	defer func() {
+		if err != nil {
+			s.stopDriverWithBlobPolicy(driverInstanceName, false)
+		}
+	}()
 	// Serve until we get "resources"
 	for {
 		var msg DriverMsg
@@ -867,6 +920,9 @@ func (s *Store) loadDriverForHandle(driverName string, handle ChildHandle) (reso
 					Handle:   hid,
 					Readable: r.Readable,
 				})
+			}
+			if handle.Route == nil {
+				proc.children = resources
 			}
 			return resources, nil
 		}
@@ -1123,7 +1179,7 @@ func main() {
 		if rootURL != "" {
 			_, _ = savedStore.recordRecent(SavedEntryRequest{Label: rootURL, URL: rootURL})
 		} else if rootDirectory != "" {
-			_, _ = savedStore.recordRecent(SavedEntryRequest{Label: rootDirectory, URL: "file://" + rootDirectory, Kind: "directory"})
+			_, _ = savedStore.recordRecent(SavedEntryRequest{Label: rootDirectory, URL: localFileURL(rootDirectory), Kind: "directory"})
 		} else {
 			// Default location-browser launch adds no recent entry automatically.
 		}

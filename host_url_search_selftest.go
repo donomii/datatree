@@ -123,6 +123,9 @@ func checkURLOpeningAndDriver(fixtureDir string) error {
 
 	searchStore := NewStore()
 	defer searchStore.stopDrivers()
+	if err := checkUploadedSearchHandles(searchStore); err != nil {
+		return err
+	}
 	searchStore.rootDirectory = searchRoot
 	if _, err := searchStore.loadRootDriver(); err != nil {
 		return fmt.Errorf("speedsearch loadRootDriver failed: %v", err)
@@ -216,6 +219,9 @@ esac
 
 		s3Store := NewStore()
 		defer s3Store.stopDrivers()
+		if err := checkDirectS3Prefix(s3Store); err != nil {
+			return err
+		}
 		rootAWSResources, err := s3Store.loadRootDriver()
 		if err != nil {
 			return fmt.Errorf("loadRootDriver for s3:// test failed: %v", err)
@@ -302,5 +308,61 @@ esac
 		}
 	}
 
+	return nil
+}
+
+func checkUploadedSearchHandles(store *Store) error {
+	id, err := store.putBlob([]byte(`{"outer":{"inner":{"leaf":42}},"folded":{"hidden":43}}`))
+	if err != nil {
+		return err
+	}
+	rows, err := store.loadDriverForBlob("json_driver", id)
+	if err != nil {
+		return err
+	}
+	folded, err := findResourceHandle(store, rows, "folded", "json")
+	if err != nil {
+		return err
+	}
+	result := store.searchResources(context.Background(), SearchRequest{Query: "hidden", ExtraHandles: []string{folded.Hid}})
+	if len(result.Matches) != 1 {
+		return fmt.Errorf("search inside folded upload returned %d matches for hidden, expected one", len(result.Matches))
+	}
+	found := result.Matches[0].Resource.Handle
+	expanded, err := store.loadDriverForHandle("json_driver", folded)
+	if err != nil {
+		return err
+	}
+	hidden, err := findResourceHandle(store, expanded, "hidden: 43", "kv")
+	if err != nil || hidden.Hid != found {
+		return fmt.Errorf("opening a searched upload returned child %q, expected %q: %v", hidden.Hid, found, err)
+	}
+	data, err := store.serveChildRange(ChildHandle{Hid: found}, 0, -1)
+	if err != nil || string(data) != "43" {
+		return fmt.Errorf("upload search result after opening its parent returned %q, expected 43: %v", data, err)
+	}
+	var inner ChildHandle
+	for _, name := range []string{"outer", "inner"} {
+		inner, err = findResourceHandle(store, rows, name, "json")
+		if err != nil {
+			return err
+		}
+		rows, err = store.loadDriverForHandle("json_driver", inner)
+		if err != nil {
+			return err
+		}
+	}
+	leaf, err := findResourceHandle(store, rows, "leaf: 42", "kv")
+	if err != nil {
+		return err
+	}
+	response := store.searchResources(context.Background(), SearchRequest{Query: "leaf", ExtraHandles: []string{inner.Hid}})
+	if len(response.Matches) != 1 || response.Matches[0].Resource.Handle != leaf.Hid {
+		return fmt.Errorf("upload search did not reuse visible leaf %q: %+v", leaf.Hid, response)
+	}
+	raw, err := store.serveChildRange(leaf, 0, -1)
+	if err != nil || string(raw) != "42" {
+		return fmt.Errorf("visible upload leaf after search returned %q, expected 42: %v", raw, err)
+	}
 	return nil
 }

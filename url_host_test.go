@@ -141,3 +141,37 @@ func TestMountURLNavServesJavaScript(t *testing.T) {
 		// URL tree navigation script served cleanly.
 	}
 }
+
+func TestLocalFileURLRoundTrip(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "reports #2")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "100%?draft#1.csv")
+	if err := os.WriteFile(path, []byte("report"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	root, encoded, err := resolveRootTarget([]string{path})
+	if err != nil || root != dir || !strings.HasSuffix(encoded, "/reports%20%232/100%25%3Fdraft%231.csv") {
+		t.Fatalf("opening %q returned directory %q and URL %q: %v", path, root, encoded, err)
+	}
+	root, reopened, err := resolveRootTarget([]string{encoded})
+	if err != nil || root != dir || reopened != encoded {
+		t.Fatalf("reopening %q returned directory %q and URL %q: %v", encoded, root, reopened, err)
+	}
+}
+
+func TestSavedFileURLUsesRecordedFilename(t *testing.T) {
+	for _, tc := range []struct{ url, filename, want string }{
+		{"file:///reports/100%?draft#1.csv", "100%?draft#1.csv", "file:///reports/100%25%3Fdraft%231.csv"},
+		{"file:///reports/quarter%201.csv", "quarter%201.csv", "file:///reports/quarter%25201.csv"},
+		{"file:///reports/quarter%201.csv", "quarter 1.csv", "file:///reports/quarter%201.csv"},
+		{"file:///reports%202/notes.csv", "notes.csv", "file:///reports%202/notes.csv"},
+		{"file:///reports/a%23b.csv", "a#b.csv", "file:///reports/a%23b.csv"},
+	} {
+		entry := SavedEntry{URL: tc.url, Path: []SavedPathSegment{{Name: tc.filename}}}
+		if got := savedFileURL(entry); got != tc.want {
+			t.Errorf("saved URL %q for %q became %q, want %q", tc.url, tc.filename, got, tc.want)
+		}
+	}
+}
