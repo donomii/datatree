@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	_ "embed"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -138,6 +139,9 @@ func findResourceHandle(store *Store, resources []Resource, name string, kind st
 	return handle, nil
 }
 
+//go:embed drivers_go/filters/testdata/rows.lance
+var lanceRowsFixture []byte
+
 func runInstalledLayoutSelfTest() error {
 	executablePath, executableErr := os.Executable()
 	switch {
@@ -179,6 +183,23 @@ func runInstalledLayoutSelfTest() error {
 	}
 	if _, err := findResource(jsonResources, "installed: true", "kv"); err != nil {
 		return err
+	}
+	rows, err := loadFixtureDriver(store, "lance_driver", lanceRowsFixture)
+	if err != nil {
+		return fmt.Errorf("cannot open installed Lance row fixture: %w", err)
+	}
+	row, err := findResourceHandle(store, rows, "[row 2]", "json")
+	if err != nil {
+		for _, resource := range rows {
+			if resource.Kind == "error" {
+				return fmt.Errorf("installed Lance reader could not read row 2: %s", resource.Name)
+			}
+		}
+		return fmt.Errorf("installed Lance reader did not return the third row: %w", err)
+	}
+	raw, err := store.serveChildRange(row, 0, -1)
+	if err != nil || string(raw) != `{"id":3,"name":"three"}` {
+		return fmt.Errorf("installed Lance reader returned %q for row 2, expected id 3 and name three: %v", raw, err)
 	}
 	return nil
 }

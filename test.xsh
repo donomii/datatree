@@ -9,7 +9,4 @@ func checked {command ... |
     }
 }
 cd $XSH_SCRIPT_DIR
-checked cargo build --release --manifest-path lance_helper/Cargo.toml
-checked go test ./...
-checked xsh build.xsh
-checked ./datatree -test
+checked ./test.sh

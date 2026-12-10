@@ -1,5 +1,7 @@
 #!/bin/sh
 
+set -eu
+
 # Optional kubeconfig path or path list. Empty uses kubectl's normal selection.
 DATATREE_KUBECONFIG="${DATATREE_KUBECONFIG:-}"
 # Maximum unique entries shown at each kubernetes tree level; 0 shows all entries.

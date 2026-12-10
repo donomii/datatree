@@ -9,9 +9,10 @@ func checked {command ... |
     }
 }
 cd $XSH_SCRIPT_DIR
-checked env CGO_ENABLED=0 go build -o datatree .
+checked env CGO_ENABLED=0 ./build.sh
 checked mkdir -p Datatree.app/Contents/MacOS Datatree.app/Contents/Resources
 checked install -m 755 datatree Datatree.app/Contents/MacOS/datatree-bin
+checked install -m 755 lance_helper/target/release/datatree-lance-helper Datatree.app/Contents/MacOS/datatree-lance-helper
 checked clang -O2 -fobjc-arc -framework Cocoa -o Datatree.app/Contents/MacOS/Datatree macos/DatatreeLauncher.m
 checked go run ./macos/makeicon -out Datatree.app/Contents/Resources/AppIcon.icns
 checked cp macos/Info.plist Datatree.app/Contents/Info.plist

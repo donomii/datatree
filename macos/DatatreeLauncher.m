@@ -86,7 +86,7 @@
     }
 }
 
-- (void)handleOutputData:(NSData *)data {
+- (void)handleOutputData:(NSData *)data pending:(NSMutableData *)pending {
     if (data.length == 0) {
         return;
     } else {
@@ -95,26 +95,32 @@
         } else {
             // No log file handle open.
         }
-        NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-        if (text != nil) {
-            for (NSString *line in [text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
-                NSRange range = [line rangeOfString:@"Serving at http://"];
-                if (range.location != NSNotFound) {
-                    NSString *urlStr = [[line substringFromIndex:range.location + @"Serving at ".length] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-                    if (urlStr.length > 0) {
-                        dispatch_async(dispatch_get_main_queue(), ^{
-                            self.activeURL = urlStr;
-                        });
-                    } else {
-                        // Ignore empty URL suffix.
-                    }
-                } else {
-                    // Other log line recorded only.
+        [pending appendData:data];
+        NSData *newline = [NSData dataWithBytes:"\n" length:1];
+        NSString *prefix = @"Datatree is running at ";
+        NSUInteger consumed = 0;
+        while (consumed < pending.length) {
+            NSRange remaining = NSMakeRange(consumed, pending.length - consumed);
+            NSRange end = [pending rangeOfData:newline options:0 range:remaining];
+            if (end.location == NSNotFound) {
+                break;
+            }
+            NSData *lineData = [pending subdataWithRange:NSMakeRange(consumed, end.location - consumed)];
+            NSString *line = [[NSString alloc] initWithData:lineData encoding:NSUTF8StringEncoding];
+            consumed = NSMaxRange(end);
+            if (line == nil) {
+                continue;
+            }
+            NSRange marker = [line rangeOfString:prefix];
+            if (marker.location != NSNotFound) {
+                NSString *address = [[line substringFromIndex:NSMaxRange(marker)] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+                NSURL *url = [NSURL URLWithString:address];
+                if ([url.scheme isEqualToString:@"http"] && url.host.length > 0) {
+                    self.activeURL = url.absoluteString;
                 }
             }
-        } else {
-            // Non-UTF8 output logged as raw bytes.
         }
+        [pending replaceBytesInRange:NSMakeRange(0, consumed) withBytes:NULL length:0];
     }
 }
 
@@ -134,6 +140,7 @@
 
 - (void)launchDatatreeWithTarget:(NSString *)target {
     [self stopServerTask];
+    self.activeURL = nil;
     [self openLogFile];
 
     NSString *binaryPath = [[NSBundle mainBundle] pathForAuxiliaryExecutable:@"datatree-bin"];
@@ -158,13 +165,19 @@
         task.standardOutput = pipe;
         task.standardError = pipe;
         NSFileHandle *readHandle = pipe.fileHandleForReading;
+        NSMutableData *pending = [NSMutableData data];
         __weak typeof(self) weakSelf = self;
+        __weak NSTask *sourceTask = task;
         readHandle.readabilityHandler = ^(NSFileHandle *handle) {
             NSData *chunk = [handle availableData];
             if (chunk.length == 0) {
                 handle.readabilityHandler = nil;
             } else {
-                [weakSelf handleOutputData:chunk];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (sourceTask != nil && weakSelf.serverTask == sourceTask) {
+                        [weakSelf handleOutputData:chunk pending:pending];
+                    }
+                });
             }
         };
 
