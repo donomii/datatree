@@ -79,6 +79,7 @@ type TUIEvent struct {
 	Scanned     int
 	DoneWorker  bool
 	RootTarget  string
+	RootSession string
 	PathRoot    string
 	PathNodes   []*TUINode
 	ViewDriver  string
@@ -90,6 +91,9 @@ type TUIState struct {
 	store            *Store
 	rootTarget       string
 	pathRoot         string
+	rootSession      string
+	pathReqID        int64
+	pathCancel       context.CancelFunc
 	rootNodes        []*TUINode
 	flatList         []*TUINode
 	selectedID       string

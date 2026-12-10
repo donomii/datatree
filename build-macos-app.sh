@@ -15,12 +15,13 @@ MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
 echo "Building Datatree Go binary..."
-CGO_ENABLED=0 "$GO_BIN" build -o "$PROJECT_DIR/datatree" .
+CGO_ENABLED=0 ./build.sh
 
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$PROJECT_DIR/datatree" "$MACOS_DIR/datatree-bin.new"
 chmod 755 "$MACOS_DIR/datatree-bin.new"
 mv -f "$MACOS_DIR/datatree-bin.new" "$MACOS_DIR/datatree-bin"
+install -m 755 lance_helper/target/release/datatree-lance-helper "$MACOS_DIR/datatree-lance-helper"
 
 echo "Compiling macOS launcher..."
 clang -O2 -fobjc-arc -framework Cocoa -o "$MACOS_DIR/Datatree.new" "$PROJECT_DIR/macos/DatatreeLauncher.m"

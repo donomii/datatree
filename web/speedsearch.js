@@ -251,8 +251,7 @@ function applyClientSpeedsearch(tokens) {
       const selfMatch = matchesSearchTokens(uploadName, 'upload', tokens);
       let childMatches = 0;
       if (uploadContent && uploadContent.classList.contains('tree')) {
-        const treeContents = uploadContent.lastElementChild;
-        const rendered = treeContents?.renderedResources || [];
+        const rendered = uploadContent.renderedResources || [];
         const wasHidden = uploadContent.hidden;
         childMatches = filterRenderedList(rendered, tokens, visibleHandles);
         if (wasHidden && childMatches > 0) {

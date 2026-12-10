@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"datahumper/drivers_go/driverlib"
-	urldriver "datahumper/drivers_go/url_driver"
 )
 
 func parseTerminalInput(buf []byte) []TUIKey {
@@ -473,106 +472,6 @@ func reloadCurrentNode(state *TUIState, eventChan chan<- TUIEvent) {
 func handleOpenURL(state *TUIState, rawURL string, eventChan chan<- TUIEvent) {
 	if state.store == nil {
 		return
-	} else {
-		// proceed in background
 	}
-	state.activeWorkers++
-	go func(store *Store, target string) {
-		defer func() {
-			if r := recover(); r != nil {
-				eventChan <- TUIEvent{
-					Type:       "status",
-					Error:      fmt.Sprintf("URL open panic: %v", r),
-					DoneWorker: true,
-				}
-			} else {
-				// normal exit
-			}
-		}()
-		lower := strings.ToLower(strings.TrimSpace(target))
-		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
-			parsed, urlErr := urldriver.ValidateURL(target)
-			if urlErr != nil {
-				eventChan <- TUIEvent{
-					Type:       "status",
-					Error:      fmt.Sprintf("Invalid URL %q: %v", target, urlErr),
-					DoneWorker: true,
-				}
-				return
-			} else {
-				fetched, fetchErr := urldriver.FetchURL(parsed.String(), store.maxUploadBytes, urldriver.ResolveTimeout())
-				if fetchErr != nil {
-					eventChan <- TUIEvent{
-						Type:       "status",
-						Error:      fmt.Sprintf("Fetch failed: %v", fetchErr),
-						DoneWorker: true,
-					}
-					return
-				} else {
-					resID, putErr := store.putBlob(fetched.Body)
-					if putErr != nil {
-						eventChan <- TUIEvent{
-							Type:       "status",
-							Error:      fmt.Sprintf("Store blob failed: %v", putErr),
-							DoneWorker: true,
-						}
-						return
-					} else {
-						driver, _ := selectOpenURLDriver("auto_driver", fetched.Kind)
-						resources, loadErr := store.loadDriverForBlob(driver, resID)
-						if loadErr != nil {
-							eventChan <- TUIEvent{
-								Type:       "status",
-								Error:      fmt.Sprintf("Load driver %s failed: %v", driver, loadErr),
-								DoneWorker: true,
-							}
-						} else {
-							eventChan <- TUIEvent{
-								Type:       "root_loaded",
-								Resources:  resources,
-								RootTarget: fetched.FinalURL,
-								PathRoot:   fetched.FinalURL,
-								DoneWorker: true,
-							}
-						}
-					}
-				}
-			}
-		} else {
-			rootDir, rootURL, resErr := resolveRootTarget([]string{target})
-			if resErr != nil {
-				eventChan <- TUIEvent{
-					Type:       "status",
-					Error:      fmt.Sprintf("Cannot open %q: %v", target, resErr),
-					DoneWorker: true,
-				}
-				return
-			} else {
-				store.rootDirectory = rootDir
-				store.rootURL = rootURL
-				resources, loadErr := store.loadRootDriver()
-				if loadErr != nil {
-					eventChan <- TUIEvent{
-						Type:       "status",
-						Error:      fmt.Sprintf("Failed to open %q: %v", target, loadErr),
-						DoneWorker: true,
-					}
-				} else {
-					displayTarget := rootURL
-					if displayTarget == "" {
-						displayTarget = rootDir
-					} else {
-						// use rootURL
-					}
-					eventChan <- TUIEvent{
-						Type:       "root_loaded",
-						Resources:  resources,
-						RootTarget: displayTarget,
-						PathRoot:   rootDir,
-						DoneWorker: true,
-					}
-				}
-			}
-		}
-	}(state.store, rawURL)
+	startBackgroundTUIPath(state, tuiStartPath{input: rawURL}, eventChan)
 }

@@ -4,6 +4,7 @@ go 1.25.1
 
 require (
 	github.com/ebitengine/purego v0.11.0
+	github.com/gofrs/flock v0.13.0
 	github.com/google/uuid v1.6.0
 	github.com/gopxl/beep/v2 v2.1.1
 	github.com/klauspost/compress v1.20.3

@@ -26,7 +26,7 @@ func Parser(name string) (driverlib.ListFunc, bool) {
 		"gzip_driver": listGzip, "bzip2_driver": listBzip2,
 		"xz_driver": listXZ, "zstd_driver": listZstd,
 		"zlib_driver": listZlib, "deflate_driver": listDeflate,
-		"xml_driver": listXML, "yaml_driver": listYAML,
+		"xml_driver": listXML, latin1XMLDriver: listLatin1XMLFragment, "yaml_driver": listYAML,
 		"toml_driver": listTOML, "ndjson_driver": listNDJSON,
 		"ini_driver": listINI, "properties_driver": listProperties,
 		"dotenv_driver": listDotenv, "email_driver": listEmail,

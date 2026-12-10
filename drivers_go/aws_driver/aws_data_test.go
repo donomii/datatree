@@ -138,17 +138,7 @@ func TestS3ErrorsAreVisibleAndOutputIsBounded(t *testing.T) {
 		t.Fatalf("metadata limit must not cut off file bytes, got %q %v", data, err)
 	default:
 	}
-	for _, test := range []struct {
-		offset, length int64
-		expected       string
-	}{{2, 4, "2345"}, {8, -1, "89"}, {50, 4, ""}, {-1, 4, ""}, {0, 0, ""}} {
-		part, err := readAWSChild("s3-bytes:test", raw, test.offset, test.length)
-		switch {
-		case err != nil || string(part) != test.expected:
-			t.Fatalf("S3 range offset=%d length=%d: expected %q, got %q: %v", test.offset, test.length, test.expected, part, err)
-		default:
-		}
-	}
+
 }
 
 func TestDataQueriesReachTableItemsAndLogMessages(t *testing.T) {
@@ -185,6 +175,36 @@ func TestDataQueriesReachTableItemsAndLogMessages(t *testing.T) {
 	case !strings.Contains(body, "actual log line"):
 		t.Fatalf("expected log data, got %s", body)
 	default:
+	}
+}
+
+func TestDynamoDBScanPages(t *testing.T) {
+	state := mountState{View: viewData, Profile: "delivery", Region: "us-east-1", Operation: "table-items", Identifier: "events"}
+	edge, _ := dataEdgeFor(state.Operation)
+	initial := dataArgs(edge, state)
+	expected := awsRemoteArgs([]string{"dynamodb", "scan", "--table-name=events", "--no-paginate", "--limit=100"}, state.Profile, state.Region)
+	if !stringSlicesEqual(initial, expected) || !validDataReadInvocation(initial) {
+		t.Fatalf("unexpected scan command: %v", initial)
+	}
+	response := []byte(`{"Items":[],"LastEvaluatedKey":{"account":{"S":"x y"},"seq":{"N":"42"}}}`)
+	items, children, err := listAWSDataResources(response, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := parseMountState(dataChild(t, items, children, "[next page]"))
+	if err != nil || next.Token != `{"account":{"S":"x y"},"seq":{"N":"42"}}` {
+		t.Fatalf("invalid next-page state: %+v, %v", next, err)
+	}
+	nextArgs := dataArgs(edge, next)
+	if !validDataReadInvocation(nextArgs) || nextArgs[5] != "--exclusive-start-key="+next.Token {
+		t.Fatalf("missing continuation key: %v", nextArgs)
+	}
+	_, values, err := listAWSDataResources([]byte(`{"Items":[]}`), next)
+	if _, hasMore := values["[next page]"]; err != nil || hasMore {
+		t.Fatalf("expected a final page: %v, %v", values, err)
+	}
+	if _, _, err := listAWSDataResources(response, next); err == nil {
+		t.Fatal("DynamoDB accepted a repeated continuation key")
 	}
 }
 

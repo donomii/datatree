@@ -2,6 +2,7 @@ package driverlib
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"strings"
 	"unicode/utf8"
@@ -112,7 +113,7 @@ func DetectKind(raw []byte) string {
 		return "json"
 	case bytes.HasPrefix(bytes.ToLower(trimmed), []byte("<!doctype html")) || bytes.HasPrefix(bytes.ToLower(trimmed), []byte("<html")):
 		return "html"
-	case bytes.HasPrefix(trimmed, []byte("<")):
+	case bytes.HasPrefix(trimmed, []byte("<")) || isEncodedXML(raw):
 		return "xml"
 	case bytes.HasPrefix(trimmed, []byte("---\n")) || bytes.HasPrefix(trimmed, []byte("---\r\n")):
 		return "yaml"
@@ -121,6 +122,39 @@ func DetectKind(raw []byte) string {
 	default:
 		return "raw"
 	}
+}
+
+func XMLUTF16Order(raw []byte) (binary.ByteOrder, int) {
+	switch {
+	case bytes.HasPrefix(raw, []byte{0xff, 0xfe}):
+		return binary.LittleEndian, 2
+	case bytes.HasPrefix(raw, []byte{0xfe, 0xff}):
+		return binary.BigEndian, 2
+	case len(raw) >= 2 && raw[1] == 0 && strings.ContainsRune("< \r\n\t", rune(raw[0])):
+		return binary.LittleEndian, 0
+	case len(raw) >= 2 && raw[0] == 0 && strings.ContainsRune("< \r\n\t", rune(raw[1])):
+		return binary.BigEndian, 0
+	default:
+		return nil, 0
+	}
+}
+
+func isEncodedXML(raw []byte) bool {
+	if bytes.HasPrefix(raw, []byte{0xef, 0xbb, 0xbf}) {
+		return bytes.HasPrefix(bytes.TrimSpace(raw[3:]), []byte("<"))
+	}
+	order, pos := XMLUTF16Order(raw)
+	for order != nil && pos+2 <= len(raw) {
+		switch order.Uint16(raw[pos:]) {
+		case ' ', '\t', '\r', '\n':
+			pos += 2
+		case '<':
+			return true
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 // AudioMIME identifies recognized audio headers without inferring audio from

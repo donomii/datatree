@@ -2,10 +2,45 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"fmt"
 	"os"
 )
+
+func checkDirectS3Prefix(store *Store) error {
+	const location = "s3://example-bucket/path/to/?profile=default&region=us-east-1"
+	slashless := "s3://example-bucket/path/to?profile=default&region=us-east-1"
+	resource, remaining, err := store.openS3Resource(slashless)
+	if err != nil || len(remaining) != 0 || resource.Kind != "aws" || resource.Name != location {
+		return fmt.Errorf("cannot resolve slashless S3 prefix %s: got %q with %v, %v", slashless, resource.Name, remaining, err)
+	}
+	target, err := prepareTUIPath([]string{location})
+	if err != nil {
+		return err
+	}
+	resources, err := loadTUIPathRoot(store, &target)
+	if err != nil {
+		return err
+	}
+	roots := buildTUINodesFromResources(resources, "")
+	selected, err := walkTUIPath(context.Background(), store, roots, target)
+	if err != nil || selected == nil || selected.Name != location || !selected.Expanded {
+		return fmt.Errorf("cannot open direct S3 prefix %s: %v", location, err)
+	}
+	child := matchTUINode(selected.Children, "report.json", 0)
+	if child == nil {
+		return fmt.Errorf("direct S3 prefix %s is missing report.json", location)
+	}
+	restored := NewStore()
+	restored.recoveryKey = store.recoveryKey
+	defer restored.stopDrivers()
+	data, err := restored.serveChildRange(child.Handle, 0, -1)
+	if err != nil || string(data) != `{"ok":"s3nav"}` {
+		return fmt.Errorf("direct S3 child %s did not reconnect: %q, %v", child.Name, data, err)
+	}
+	return nil
+}
 
 // Exercise the real provider/filter subprocess protocol, never an AWS account.
 func checkS3Composition(store *Store, fakeAWSPath string, archive []byte) error {

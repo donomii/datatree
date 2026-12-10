@@ -14,13 +14,13 @@ Datatree solves this by chaining **drivers** — small programs that each know h
 ./run.sh
 ```
 
-This builds all drivers and the host, then starts the HTTP server on port 8080. Open `http://localhost:8080` in your browser to explore your home directory.
+The build requires Go, Cargo and the Protocol Buffers compiler (`protoc`). Datatree opens the browser and prints its local URL. It reuses its previous port when available.
 
 You can also build and run separately:
 
 ```
 ./build.sh    # compile everything
-./host        # start the server
+./datatree    # start the server
 ```
 
 ## Architecture

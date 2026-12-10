@@ -17,20 +17,28 @@ func withAWSLogin(config awsConfig, args []string, read func() ([]byte, error)) 
 		return out, nil
 	default:
 	}
+	if !canRenewAWSLogin(config, args, err) {
+		return nil, err
+	}
+	return renewAWSLogin(config, args, read, err)
+}
+
+func canRenewAWSLogin(config awsConfig, args []string, err error) bool {
 	message := strings.ToLower(err.Error())
 	profile, _, valid := validateAWSTail(args)
 	expired := strings.Contains(message, "expired") || strings.Contains(message, "unauthorizedssotoken") || strings.Contains(message, "error loading sso token")
-	switch {
-	case !valid || !validProfile(profile) || !expired:
-		return nil, err
-	default:
+	if !valid || !validProfile(profile) || !expired {
+		return false
+	}
+	if strings.Contains(message, "sso") {
+		return true
 	}
 	configured, configErr := runAWSCommand(config, profileSettingArgs(profile, "sso_session"), "checking configured SSO session", true)
-	switch {
-	case !strings.Contains(message, "sso") && (configErr != nil || strings.TrimSpace(string(configured)) == ""):
-		return nil, err
-	default:
-	}
+	return configErr == nil && strings.TrimSpace(string(configured)) != ""
+}
+
+func renewAWSLogin(config awsConfig, args []string, read func() ([]byte, error), err error) ([]byte, error) {
+	profile, _, _ := validateAWSTail(args)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, config.executable, "sso", "login", "--profile", profile, "--no-cli-pager")

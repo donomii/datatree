@@ -3,13 +3,63 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
+
+func TestConcurrentSavedStateStores(t *testing.T) {
+	const writers = 4
+	const perWriter = 8
+	if len(os.Args) >= 4 && os.Args[len(os.Args)-3] == "write-saved-entries" {
+		store, err := openSavedStateStoreAt(os.Args[len(os.Args)-2])
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range perWriter {
+			entry := SavedEntryRequest{URL: fmt.Sprintf("file:///%s/entry%d", os.Args[len(os.Args)-1], i)}
+			if _, _, err := store.addBookmark(entry); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.recordRecent(entry); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return
+	}
+	dir := t.TempDir()
+	var writes sync.WaitGroup
+	start := make(chan struct{})
+	for i := range writers {
+		writes.Add(1)
+		go func() {
+			defer writes.Done()
+			<-start
+			cmd := exec.Command(os.Args[0], "-test.run=^TestConcurrentSavedStateStores$", "--", "write-saved-entries", dir, fmt.Sprint(i))
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Errorf("saved-state writer %d: %v\n%s", i, err, output)
+			}
+		}()
+	}
+	close(start)
+	writes.Wait()
+	store, err := openSavedStateStoreAt(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, list := range []func() ([]SavedEntry, error){store.listBookmarks, store.listRecents} {
+		entries, err := list()
+		if err != nil || len(entries) != writers*perWriter {
+			t.Fatalf("expected %d distinct entries, got %d: %v", writers*perWriter, len(entries), err)
+		}
+	}
+}
 
 func TestBookmarksAndRecentsPersistenceAndHTTP(t *testing.T) {
 	configDir := t.TempDir()

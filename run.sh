@@ -1,5 +1,7 @@
 #!/bin/sh
 
+set -eu
+
 # Local listen address. Port 0 asks macOS to select an available port; set a fixed port only when another service is not using it.
 DATATREE_ADDR="${DATATREE_ADDR:-127.0.0.1:0}"
 # Optional kubeconfig path or path list. Empty uses kubectl's normal selection.

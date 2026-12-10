@@ -36,7 +36,8 @@ func makeFormatsFixture() ([]byte, error) {
 		return nil, err
 	default:
 	}
-	xml := []byte("<document><payload>" + base64.StdEncoding.EncodeToString(jsonGzip) + "</payload></document>")
+	xml := []byte("<?xml version='1.0' encoding='ISO-8859-1'?><document><payload label='d\xe9cod\xe9'>" +
+		base64.StdEncoding.EncodeToString(jsonGzip) + "</payload></document>")
 	office, err := makeTestZip([]testZipEntry{{Name: "word/document.xml", Data: xml}})
 	switch {
 	case err != nil:

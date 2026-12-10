@@ -266,6 +266,7 @@ POST /api/load { res_id, driver }:
     return { resources, driver, session }
 
 POST /api/openURL { url, driver }:
+    for an S3 URL, mount the supplied bucket, key or prefix directly and return its resource handle
     validate http:// or https:// URL (<= 8192 bytes, no control/whitespace)
     fetch body with User-Agent "Datatree/1.0" up to DATATREE_MAX_URL_BYTES/upload limit and DATATREE_URL_TIMEOUT
     classify payload by extension, Content-Type, and content signature
@@ -280,6 +281,7 @@ POST /api/search { query, handles, extra_handles, max_depth, max_results, max_no
     run bounded BFS (depth <= 12, results <= 500, scanned <= 10000, containers <= 40, timeout 3s)
     walk subdirectories via fast os.ReadDir and materialize handles lazily via directory_driver
     inspect safe archive/document containers up to budget
+    preserve handles from every displayed listing when searching one of its containers
     return { query, matches, scanned, truncated }
 
 GET /api/data?handle=H&offset=O&length=L (or res_id=R):
@@ -321,6 +323,10 @@ copy_link(resource_path):
     encode up to 64 resource name and kind segments in a URL-safe fragment
     put the fragment in the current address
     copy the complete URL when the browser clipboard is available
+
+save bookmark or recent location:
+    encode literal filesystem path components when making a file URL
+    lock the saved list across instances for the entire read, update and atomic file replacement
 
 restore_link(fragment):
     validate and decode the resource path
@@ -520,10 +526,10 @@ CI/CD runs view:
 workflow run view:
     run exact allowed command: gh run view for validated repository and run identifier with fixed JSON fields
     browse jobs and metadata through generic JSON listing
-    prepend [actions] carrying repository, run identifier, and status
+    prepend [actions] carrying repository, run identifier, and status when the status supports actions
 
 workflow run actions view:
-    queued or in-progress -> offer cancel
+    requested, waiting, pending, queued or in-progress -> offer cancel
     completed -> offer rerun all and rerun failed
 
 diff view:
@@ -559,6 +565,7 @@ Content browsing extension:
 
 ```
 S3 bucket or prefix:
+    for a supplied URL, use the named bucket and full prefix with the selected profile and region
     validate profile, region, bucket, opaque prefix and optional page token
     list objects and common prefixes using delimiter slash
     expose prefixes as nested views and objects as ordinary file resources with actual kinds and sizes
@@ -566,13 +573,15 @@ S3 bucket or prefix:
     expose returned continuation as next-page child and preserve bucket actions
 
 S3 object:
-    allow only exact remote-object to stdout copy
+    request only the specified byte interval from S3, including open-ended ranges from a nonzero offset
+    serve empty ranges locally and allow remote-object to stdout copy for complete downloads
     read actual file bytes independently of the CLI metadata limit
     resolve provider descriptors internally and serve file bytes directly to downstream filters
     serve bytes through existing range protocol for nested drivers and download
     report permission, size and validation failures as visible errors
 
 AWS data query:
+    read one DynamoDB Items page; attach its continuation key to a next-page child when present
     retain complete JSON response
     find compiled data edges matching the current operation
     validate each resource array and identifier
@@ -585,7 +594,7 @@ Browser preview:
     expanding any byte format also reads its content handle
     page text and binary content in 64 KiB ranges through the entire resource
     render text and HTML source using text nodes, binary and split UTF-8 bytes as hexadecimal
-    offer an explained filter selector on each readable child, defaulting to its ordinary kind
+    open one shared filter picker for the chosen child, showing the selected format description
     mount the selected filter on its byte handle regardless of extension or provider
     retain JSON scalar bytes for subsequent filtering
     keep duplicate ZIP names independently servable; report corrupt or unreadable entries
@@ -616,7 +625,7 @@ archives and compression:
     ZIP-based documents and application packages route to ZIP, then member-specific readers
 
 structured documents:
-    XML validates one root; expose attributes, text/comments and original element slices
+    XML detects byte-order marks and declared encodings, validates one root and preserves original element bytes
     YAML lists documents, mapping pairs, sequences and scalar/binary contents
     make compound YAML children self-contained; reject duplicate keys and cyclic/excessive aliases
     TOML validates document-wide definitions; expose headings and typed JSON values
@@ -811,11 +820,12 @@ read-only command gate:
 
 ```
 install into a temporary prefix
-run the installed single binary from an empty directory
-verify the installed binary exists and is executable
+run the installed launcher from an empty directory
+verify the host and its sibling Lance row reader exist and are executable
 verify the embedded web UI contains its expected heading
 start embedded root_driver through the host driver protocol
 load JSON bytes through embedded json_driver
+read a row from the installed Lance driver
 exit in the foreground and print the retained temporary path
 ```
 
@@ -857,6 +867,9 @@ event loop:
         on key event:
             dispatch key (navigation, expansion, preview, search, bookmark, viewer, quit)
             render screen
+        on Open URL / Path:
+            walk the requested path in its own root session and display only the latest requested target
+            scope subsequent deep searches to the displayed resources
         on node_loaded / node_failed event:
             attach child resources to node
             decrement active worker count

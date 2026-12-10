@@ -16,8 +16,8 @@ fail() {
 echo "Installing into throwaway prefix $WORK/prefix ..."
 DATATREE_PREFIX="$WORK/prefix" ./install.sh > "$WORK/install.log" 2>&1 || fail "install.sh exited non-zero; see $WORK/install.log"
 
-for installed in bin/datatree libexec/datatree; do
-    if [ -f "$WORK/prefix/$installed" ]; then
+for installed in bin/datatree libexec/datatree libexec/datatree-lance-helper; do
+    if [ -x "$WORK/prefix/$installed" ]; then
         echo "OK: installed $installed"
     else
         fail "installer did not create $WORK/prefix/$installed"
@@ -36,15 +36,8 @@ else
     fail "expected bin/dt to link to ../libexec/datatree, got $(readlink "$WORK/prefix/bin/dt")"
 fi
 
-REGULAR_FILE_COUNT=$(find "$WORK/prefix" -type f | wc -l | tr -d ' ')
-if [ "$REGULAR_FILE_COUNT" = "1" ]; then
-    echo "OK: installed prefix contains exactly one regular file"
-else
-    fail "expected exactly one regular file in $WORK/prefix, got $REGULAR_FILE_COUNT"
-fi
-
 mkdir "$WORK/empty" || fail "cannot create the empty working directory"
-(cd "$WORK/empty" && "$WORK/prefix/bin/datatree" -test) || fail "the installed launcher self-test failed for prefix $WORK/prefix"
+(cd "$WORK/empty" && unset DATATREE_LANCE_HELPER && "$WORK/prefix/bin/datatree" -test-installed-layout && "$WORK/prefix/bin/datatree" -test) || fail "the installed launcher self-test failed for prefix $WORK/prefix"
 
 echo "Installer smoke test passed."
 echo "Installer smoke-test files remain at $WORK for inspection."

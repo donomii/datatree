@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"log"
@@ -103,11 +102,8 @@ func RunTUI(store *Store, target tuiStartPath) error {
 	}()
 
 	// Start initial root loading
-	state.activeWorkers++
 	state.statusMessage = "Loading root resources..."
-	pathCtx, cancelPath := context.WithCancel(context.Background())
-	defer cancelPath()
-	startBackgroundTUIPath(pathCtx, store, target, eventChan)
+	startBackgroundTUIPath(state, target, eventChan)
 
 	ticker := time.NewTicker(40 * time.Millisecond)
 	defer ticker.Stop()
@@ -169,7 +165,7 @@ func RunTUI(store *Store, target tuiStartPath) error {
 	}
 	cancelPendingPreview(state)
 	cancelPendingSearch(state)
-	cancelPath()
+	state.pathCancel()
 	exitPath = cursorTUIPath(state)
 	if state.audioCancel != nil {
 		state.audioCancel()
@@ -193,6 +189,24 @@ func handleTUIEvent(state *TUIState, ev TUIEvent, eventChan chan<- TUIEvent) {
 	case "key":
 		dispatchKeyEvent(state, ev.Key, eventChan)
 	case "root_loaded":
+		if ev.ReqID != state.pathReqID {
+			if ev.RootSession != "" {
+				go state.store.stopDriver(ev.RootSession)
+			}
+			return
+		}
+		if ev.PathNodes == nil && ev.Error != "" {
+			if ev.RootSession != "" {
+				go state.store.stopDriver(ev.RootSession)
+			}
+			state.statusMessage, state.statusTime = ev.Error, time.Now()
+			return
+		}
+		if state.rootSession != "" {
+			go state.store.stopDriver(state.rootSession)
+		}
+		state.rootSession = ev.RootSession
+		clearSpeedsearch(state)
 		if ev.RootTarget != "" {
 			state.rootTarget = ev.RootTarget
 		} else {
@@ -353,7 +367,7 @@ func runTUIMain(args []string) {
 	} else {
 		store.savedState = savedStore
 		if filepath.IsAbs(target.root) {
-			_, _ = savedStore.recordRecent(SavedEntryRequest{Label: target.root, URL: "file://" + target.root, Kind: "directory"})
+			_, _ = savedStore.recordRecent(SavedEntryRequest{Label: target.root, URL: localFileURL(target.root), Kind: "directory"})
 		} else if target.root != "" {
 			_, _ = savedStore.recordRecent(SavedEntryRequest{Label: target.root, URL: target.root})
 		} else {

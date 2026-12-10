@@ -60,6 +60,10 @@ func validateTreeTargetURL(raw string, expectedScheme string) (string, error) {
 	}
 }
 
+func localFileURL(path string) string {
+	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String()
+}
+
 func resolveRootTarget(args []string) (string, string, error) {
 	var requested string
 	switch len(args) {
@@ -106,7 +110,7 @@ func resolveRootTarget(args []string) (string, string, error) {
 				if statErr == nil && info.IsDir() {
 					return absPath, "", nil
 				} else if ancestorDir, ok := resolveExistingAncestorDirectory(absPath); ok {
-					return ancestorDir, "file://" + absPath, nil
+					return ancestorDir, localFileURL(absPath), nil
 				} else {
 					return "", "", fmt.Errorf("cannot open file URL %q: expected an existing directory or readable path, got stat error: %v", absPath, statErr)
 				}
@@ -120,7 +124,7 @@ func resolveRootTarget(args []string) (string, string, error) {
 			absPath, absErr := filepath.Abs(trimmed)
 			if absErr == nil {
 				if info, statErr := os.Stat(absPath); statErr == nil && !info.IsDir() {
-					return filepath.Dir(absPath), "file://" + absPath, nil
+					return filepath.Dir(absPath), localFileURL(absPath), nil
 				} else {
 					return "", "", err
 				}
@@ -201,6 +205,10 @@ func openURLHandler(store *Store) http.HandlerFunc {
 				http.Error(w, fmt.Sprintf("cannot decode /api/openURL request: expected JSON with url and optional driver, got error: %v", err), http.StatusBadRequest)
 				return
 			} else {
+				if isS3URL(req.URL) {
+					openS3URLResponse(store, w, req.URL)
+					return
+				}
 				parsed, urlErr := urldriver.ValidateURL(req.URL)
 				if urlErr != nil {
 					http.Error(w, urlErr.Error(), http.StatusBadRequest)

@@ -360,43 +360,56 @@ func startBackgroundPreview(ctx context.Context, store *Store, node *TUINode, re
 	}(ctx, node, reqID)
 }
 
-func startBackgroundTUIPath(ctx context.Context, store *Store, target tuiStartPath, eventChan chan<- TUIEvent) {
+func startBackgroundTUIPath(state *TUIState, target tuiStartPath, eventChan chan<- TUIEvent) {
+	if state.pathCancel != nil {
+		state.pathCancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	state.pathCancel = cancel
+	state.pathReqID++
+	state.activeWorkers++
+	requestID, store := state.pathReqID, state.store
 	go func() {
+		result := TUIEvent{Type: "root_loaded", ReqID: requestID, DoneWorker: true}
 		defer func() {
 			if r := recover(); r != nil {
-				eventChan <- TUIEvent{
-					Type:       "node_failed",
-					Error:      fmt.Sprintf("panic loading root: %v", r),
-					DoneWorker: true,
-				}
-			} else {
-				// normal exit
+				result.Error = fmt.Sprintf("panic loading root: %v", r)
 			}
+			result.RootSession = target.session
+			eventChan <- result
 		}()
-
-		resources, err := loadTUIPathRoot(store, target.root)
-		if err != nil {
-			eventChan <- TUIEvent{
-				Type:       "node_failed",
-				Error:      err.Error(),
-				DoneWorker: true,
+		if target.input != "" {
+			prepared, err := prepareTUIPath([]string{target.input})
+			if err != nil {
+				result.Error = fmt.Sprintf("Cannot open %q: %v", target.input, err)
+				return
 			}
+			target = prepared
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		resources, err := loadTUIPathRoot(store, &target)
+		if err != nil {
+			result.Error = err.Error()
 			return
 		}
 		nodes := addExplicitTUIFile(store, buildTUINodesFromResources(resources, ""), target)
 		selected, err := walkTUIPath(ctx, store, nodes, target)
-		result := TUIEvent{Type: "root_loaded", PathRoot: target.root, RootTarget: target.root, PathNodes: nodes, DoneWorker: true}
+		result.PathRoot, result.RootTarget, result.PathNodes = target.root, target.root, nodes
+		if result.RootTarget == "" {
+			result.RootTarget = "Locations"
+		}
 		if selected != nil {
 			result.NodeID = selected.ID
 		}
 		if err != nil {
 			result.Error = err.Error()
 		}
-		eventChan <- result
 	}()
 }
 
-func startBackgroundDeepSearch(ctx context.Context, store *Store, query string, reqID int64, eventChan chan<- TUIEvent) {
+func startBackgroundDeepSearch(ctx context.Context, store *Store, roots []Resource, locations bool, query string, reqID int64, eventChan chan<- TUIEvent) {
 	go func(searchCtx context.Context, q string, rID int64) {
 		defer func() {
 			if r := recover(); r != nil {
@@ -410,12 +423,12 @@ func startBackgroundDeepSearch(ctx context.Context, store *Store, query string, 
 			}
 		}()
 
-		resp := store.searchResources(searchCtx, SearchRequest{
+		resp := store.searchResourceRoots(searchCtx, SearchRequest{
 			Query:      q,
 			MaxDepth:   defaultSearchMaxDepth,
 			MaxResults: defaultSearchMaxResults,
 			MaxNodes:   defaultSearchMaxNodes,
-		})
+		}, roots, locations)
 		eventChan <- TUIEvent{
 			Type:       "search_matches",
 			ReqID:      rID,

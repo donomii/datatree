@@ -3,6 +3,9 @@ package awsdriver
 import (
 	"bytes"
 	"fmt"
+	"io"
+	"math"
+	"os"
 	"os/exec"
 	"strings"
 
@@ -24,6 +27,9 @@ func readAWSChild(key string, value []byte, offset int64, length int64) ([]byte,
 		return nil, fmt.Errorf("invalid S3 byte child: expected object descriptor, got %q", state.View)
 	default:
 	}
+	if offset < 0 || length == 0 {
+		return nil, nil
+	}
 	config, err := resolveAWSConfig()
 	switch {
 	case err != nil:
@@ -32,7 +38,7 @@ func readAWSChild(key string, value []byte, offset int64, length int64) ([]byte,
 	}
 	// The CLI metadata limit is not a file-size limit. Local and remote files
 	// use the same whole-document contract for filters such as ZIP and JSON.
-	// For finite ranges retain only requested bytes while draining the stream.
+	// Finite ranges use S3 GetObject so previews transfer only the requested bytes.
 	args := s3ReadArgs(state)
 	assertReadOnlyAWSInvocation(args)
 	return withAWSLogin(config, args, func() ([]byte, error) {
@@ -41,47 +47,67 @@ func readAWSChild(key string, value []byte, offset int64, length int64) ([]byte,
 }
 
 func readS3Range(config awsConfig, state mountState, offset int64, length int64) ([]byte, error) {
+	if offset < 0 || length == 0 {
+		return nil, nil
+	}
 	args := s3ReadArgs(state)
-	output := s3RangeBuffer{skip: offset, remaining: length}
-	stderr := awsBoundedBuffer{limit: config.maxOutputBytes}
-	cmd := exec.Command(config.executable, args...)
-	cmd.Stdout, cmd.Stderr = &output, &stderr
-	err := cmd.Run()
-	switch {
-	case err != nil || stderr.exceeded():
-		return nil, fmt.Errorf("cannot read S3 object %q from bucket %q: expected complete file bytes, got %v with %d stderr bytes (limit %d): %s", state.Key, state.Identifier, err, stderr.total, config.maxOutputBytes, stderr.data.String())
-	default:
-		return output.data.Bytes(), nil
+	var output bytes.Buffer
+	var destination io.Writer = &output
+	var tempPath string
+	if offset != 0 || length > 0 {
+		file, err := os.CreateTemp("", "datatree-s3-range-*")
+		if err != nil {
+			return nil, fmt.Errorf("cannot create temporary S3 range file: %w", err)
+		}
+		tempPath = file.Name()
+		defer os.Remove(tempPath)
+		if err := file.Close(); err != nil {
+			return nil, fmt.Errorf("cannot close S3 range file %q: %w", tempPath, err)
+		}
+		byteRange := fmt.Sprintf("bytes=%d-", offset)
+		if length > 0 && length-1 <= math.MaxInt64-offset {
+			byteRange += fmt.Sprint(offset + length - 1)
+		}
+		args = awsRemoteArgs([]string{"s3api", "get-object", "--bucket", state.Identifier, "--key=" + state.Key, "--range=" + byteRange, tempPath}, state.Profile, state.Region)
+		destination = io.Discard // GetObject writes the object to its output file and metadata to stdout.
 	}
+	assertReadOnlyAWSInvocation(args)
+	stderr := s3ReadDiagnostic{awsBoundedBuffer: awsBoundedBuffer{limit: config.maxOutputBytes}}
+	command := exec.Command(config.executable, args...)
+	command.Stdout, command.Stderr = destination, &stderr
+	if err := command.Run(); err != nil || stderr.exceeded() {
+		message := stderr.data.String()
+		if err != nil && tempPath != "" && stderr.invalidRange {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("cannot read S3 object %q from bucket %q at offset %d length %d: %v with %d stderr bytes (limit %d): %s", state.Key, state.Identifier, offset, length, err, stderr.total, config.maxOutputBytes, message)
+	}
+	if tempPath != "" {
+		info, err := os.Stat(tempPath)
+		if err != nil {
+			return nil, err
+		}
+		if length >= 0 && info.Size() > length {
+			return nil, fmt.Errorf("S3 returned %d bytes for object %q in bucket %q at offset %d, requested at most %d", info.Size(), state.Key, state.Identifier, offset, length)
+		}
+		return os.ReadFile(tempPath)
+	}
+	return output.Bytes(), nil
 }
 
-type s3RangeBuffer struct {
-	skip, remaining int64
-	data            bytes.Buffer
+type s3ReadDiagnostic struct {
+	awsBoundedBuffer
+	suffix       string
+	invalidRange bool
 }
 
-func (output *s3RangeBuffer) Write(data []byte) (int, error) {
-	total := len(data)
-	switch {
-	case output.skip < 0:
-		return total, nil
-	case output.skip >= int64(len(data)):
-		output.skip -= int64(len(data))
-		return total, nil
-	default:
-		data = data[output.skip:]
-		output.skip = 0
+func (d *s3ReadDiagnostic) Write(data []byte) (int, error) {
+	const invalidRange = "An error occurred (InvalidRange) when calling the GetObject operation"
+	const unsatisfiable = "An error occurred (416) when calling the GetObject operation"
+	if !d.invalidRange {
+		text := d.suffix + string(data)
+		d.invalidRange = strings.Contains(text, invalidRange) || strings.Contains(text, unsatisfiable)
+		d.suffix = text[max(0, len(text)-len(invalidRange)+1):]
 	}
-	switch {
-	case output.remaining >= 0 && int64(len(data)) > output.remaining:
-		data = data[:output.remaining]
-	default:
-	}
-	_, err := output.data.Write(data)
-	switch {
-	case output.remaining >= 0:
-		output.remaining -= int64(len(data))
-	default:
-	}
-	return total, err
+	return d.awsBoundedBuffer.Write(data)
 }

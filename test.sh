@@ -1,5 +1,7 @@
 #!/bin/sh
 
+set -eu
+
 # Build first
 ./build.sh
 
@@ -24,7 +26,7 @@ fi
 echo ""
 echo "=== Testing root_driver lists resources ==="
 # Root driver should emit a resources JSON line on stdout
-RESULT=$(echo '' | ./datatree --driver root_driver 2>/dev/null | head -1)
+RESULT=$(echo '' | ./datatree --driver root_driver)
 if echo "$RESULT" | grep -q '"resources"' && echo "$RESULT" | grep -q '"name":"HOME","kind":"directory"' && echo "$RESULT" | grep -q '"name":"/","kind":"directory"'; then
     echo "OK: root_driver emits HOME and / locations"
 else
@@ -35,7 +37,7 @@ fi
 echo ""
 echo "=== Testing text_driver with no data ==="
 # Text driver requests range, gets empty response, should emit empty resources
-RESULT=$(echo '{"data":"","size":0}' | ./datatree --driver text_driver 2>/dev/null | tail -1)
+RESULT=$(echo '{"data":"","size":0}' | ./datatree --driver text_driver)
 if echo "$RESULT" | grep -q '"resources"'; then
     echo "OK: text_driver emits resources (empty input)"
 else

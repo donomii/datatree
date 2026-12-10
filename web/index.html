@@ -35,7 +35,8 @@
     .speedsearch { margin: 0.75rem 0; display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
     #speedsearch-results { margin-bottom: 1rem; padding-top: 0.25rem; padding-bottom: 0.25rem; border-left-color: #174b80; }
     .url-target-highlight { background: #fff8c5; outline: 2px solid #d4a72c; border-radius: 3px; }
-    select[aria-label^="Filter for"] { width: 11rem; max-width: 35vw; min-width: 0; }
+    .file-item:has(#resource-filter) { flex-wrap: wrap; }
+    #resource-filter { flex-basis: 100%; overflow-wrap: anywhere; }
     @media (max-width: 600px) {
       body { margin: 1rem 0.75rem; }
       .tree { margin-left: 0.35rem; padding-left: 0.35rem; }
@@ -93,6 +94,7 @@
 
   <script>
     const filterCatalog = new Map();
+    let loadingDriverChoices;
 
     // Simple event handler using document ready and fetch
     document.addEventListener('DOMContentLoaded', function() {
@@ -133,7 +135,13 @@
 
     // Fill the upload driver selector with drivers that accept uploaded files.
     // Automatic selection checks the filename first, then inspects the bytes.
-    async function loadDriverChoices() {
+    function loadDriverChoices() {
+      if (filterCatalog.size) return Promise.resolve();
+      loadingDriverChoices ??= fetchDriverChoices().finally(() => { loadingDriverChoices = null; });
+      return loadingDriverChoices;
+    }
+
+    async function fetchDriverChoices() {
       const select = document.getElementById('upload-driver');
       const urlSelect = document.getElementById('url-driver');
       try {
@@ -244,7 +252,7 @@
       const treeContents = document.createElement('div');
       uploadContent.appendChild(treeContents);
       if (data.resources && data.resources.length > 0) {
-        treeContents.renderedResources = renderDirectory(treeContents, data.resources, null);
+        uploadContent.renderedResources = renderDirectory(treeContents, data.resources, null);
       } else {
         const empty = document.createElement('div');
         empty.className = 'meta';
@@ -409,7 +417,7 @@
             } else {
               // Normal directory or location-browser root.
             }
-            await restoreBookmarkedPath(rendered);
+            await restoreBookmarkedPath();
             return; // Success!
           }
         } catch (error) {
@@ -567,28 +575,72 @@
 
         container.appendChild(item);
         if (handle && hasContentBytes(r)) {
-          const filter = document.createElement('select');
-          filter.title = 'Choose a filter to interpret these bytes; its children can be filtered again';
-          filter.setAttribute('aria-label', `Filter for ${name}`);
-          for (const option of document.getElementById('upload-driver').options) {
-            filter.appendChild(option.cloneNode(true));
-          }
-          const defaultDriver = {archive: 'zip_driver', zip: 'zip_driver', kv: 'text_driver', raw: 'auto_driver', file: 'auto_driver'}[r.kind] || `${r.kind}_driver`;
-          filter.value = Array.from(filter.options).some(option => option.value === defaultDriver) ? defaultDriver : 'text_driver';
-          const apply = document.createElement('button');
-          apply.textContent = 'Apply filter';
-          apply.title = 'Read this resource through the selected filter, regardless of its filename or provider';
-          apply.onclick = async event => {
-            event.stopPropagation();
-            await expandResource(item, r, handle, name, itemPath, false, filter.value);
-          };
-          item.append(filter, apply);
+          const choose = document.createElement('button');
+          choose.type = 'button';
+          choose.textContent = 'Filter…';
+          choose.title = `Choose a format to read ${name}`;
+          choose.setAttribute('aria-expanded', 'false');
+          choose.onclick = () => openResourceFilter(choose, name, r.kind, driver =>
+            expandResource(item, r, handle, name, itemPath, false, driver));
+          item.appendChild(choose);
         } else {
           // Action controls and metadata without bytes are not filter inputs.
         }
         rendered.push({item: item, resource: r, handle: handle, name: name, path: itemPath});
       });
       return rendered;
+    }
+
+    async function openResourceFilter(button, name, kind, applyFilter) {
+      if (!filterCatalog.size) {
+        button.disabled = true;
+        button.textContent = 'Loading filters…';
+        await loadDriverChoices();
+        button.disabled = false;
+        if (!button.isConnected) return;
+        button.textContent = filterCatalog.size ? 'Filter…' : 'Retry loading filters';
+        if (!filterCatalog.size) return;
+      }
+      let picker = document.getElementById('resource-filter');
+      if (picker) {
+        const previous = picker.previousElementSibling;
+        previous.setAttribute('aria-expanded', 'false');
+        picker.remove();
+        if (previous === button) return;
+      } else {
+        picker = document.createElement('div');
+        picker.id = 'resource-filter';
+        picker.className = 'action-control';
+        const select = document.createElement('select');
+        for (const info of filterCatalog.values()) {
+          const option = new Option(info.kind.toUpperCase(), info.driver);
+          option.title = info.description;
+          select.add(option);
+        }
+        const description = document.createElement('span');
+        description.id = 'resource-filter-description';
+        select.setAttribute('aria-describedby', description.id);
+        select.onchange = () => { description.textContent = select.selectedOptions[0]?.title || ''; };
+        const apply = document.createElement('button');
+        apply.type = 'button';
+        apply.textContent = 'Apply filter';
+        apply.title = 'Read this resource through the selected filter';
+        picker.append(select, description, apply);
+      }
+      const select = picker.querySelector('select');
+      select.setAttribute('aria-label', `Filter for ${name}`);
+      select.value = {archive: 'zip_driver', zip: 'zip_driver', kv: 'text_driver', raw: 'auto_driver', file: 'auto_driver'}[kind] || `${kind}_driver`;
+      if (!select.value) select.value = 'text_driver';
+      select.onchange();
+      picker.querySelector('button').onclick = () => {
+        picker.remove();
+        button.setAttribute('aria-expanded', 'false');
+        button.focus();
+        return applyFilter(select.value);
+      };
+      button.after(picker);
+      button.setAttribute('aria-expanded', 'true');
+      select.focus();
     }
 
     function saveVisibleTree(rendered) {
@@ -922,42 +974,19 @@
       }
     }
 
-    async function restoreBookmarkedPath(rendered) {
+    async function restoreBookmarkedPath() {
       const status = document.getElementById('bookmark-status');
-      let path;
       try {
-        path = bookmarkedPath();
+        const path = bookmarkedPath();
+        if (path.length === 0) {
+          status.textContent = '';
+        } else {
+          const target = await window.restoreTreePath(path, status, true);
+          status.textContent = 'Restored bookmarked view for ' + target.name + '.';
+        }
       } catch (error) {
         status.className = 'error';
-        status.textContent = `Could not restore bookmarked view: ${error.message}`;
-        return;
-      }
-      if (path.length === 0) {
-        status.textContent = '';
-      } else {
-        let current = rendered;
-        for (let index = 0; index < path.length; index++) {
-          const segment = path[index];
-          const target = current.find(candidate => candidate.name === segment.name && candidate.resource.kind === segment.kind);
-          if (!target || !target.handle || !isExpandable(target.resource.kind)) {
-            status.className = 'error';
-            status.textContent = `Could not restore bookmarked view at ${segment.name} (${segment.kind}).`;
-            return;
-          } else {
-            await expandResource(target.item, target.resource, target.handle, target.name, target.path);
-            const childTree = target.item.nextSibling;
-            if (index < path.length - 1 && childTree && childTree.className === 'tree') {
-              current = childTree.renderedResources || [];
-            } else if (index < path.length - 1) {
-              status.className = 'error';
-              status.textContent = `Could not restore bookmarked descendants below ${segment.name}.`;
-              return;
-            } else {
-              status.className = 'meta';
-              status.textContent = `Restored bookmarked view for ${segment.name}.`;
-            }
-          }
-        }
+        status.textContent = 'Could not restore bookmarked view: ' + error.message;
       }
     }
 

@@ -54,10 +54,14 @@ def build_bundle(bundle):
     macos.mkdir(parents=True)
     resources.mkdir()
     run([go_binary(), "build", "-o", str(resources / "datatree"), "."])
+    run(["cargo", "build", "--locked", "--release", "--manifest-path", "lance_helper/Cargo.toml", "--target-dir", "lance_helper/target"])
+    helper = resources / "datatree-lance-helper"
+    shutil.copy2(REPO / "lance_helper" / "target" / "release" / helper.name, helper)
     run(["swiftc", "-O", "-swift-version", "5", "-o", str(macos / "Datatree"), str(REPO / "app" / "Datatree.swift")])
     with open(contents / "Info.plist", "wb") as plist_file:
         plistlib.dump(info_plist(), plist_file)
     run(["codesign", "--force", "--sign", "-", str(resources / "datatree")])
+    run(["codesign", "--force", "--sign", "-", str(helper)])
     run(["codesign", "--force", "--sign", "-", str(bundle)])
 
 

@@ -130,7 +130,13 @@ func applySpeedsearch(state *TUIState, query string, eventChan chan<- TUIEvent) 
 			state.activeWorkers++
 			state.statusMessage = fmt.Sprintf("Speedsearching %q across folded & unopened containers...", trimmed)
 			state.statusTime = time.Now()
-			startBackgroundDeepSearch(ctx, state.store, trimmed, state.searchReqID, eventChan)
+			roots := make([]Resource, 0, len(state.rootNodes))
+			for _, node := range state.rootNodes {
+				if !node.IsSearchSynthetic {
+					roots = append(roots, Resource{Name: node.Name, Kind: node.Kind, Size: node.Size, Handle: node.Handle.Hid})
+				}
+			}
+			startBackgroundDeepSearch(ctx, state.store, roots, state.pathRoot == "", trimmed, state.searchReqID, eventChan)
 		} else {
 			state.statusMessage = fmt.Sprintf("Speedsearch %q (%d items visible)", trimmed, len(state.flatList))
 			state.statusTime = time.Now()

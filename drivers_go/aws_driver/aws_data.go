@@ -30,7 +30,7 @@ var dataEdges = []dataEdge{
 	{"detector-findings", "guardduty-detectors", "DetectorIds", "", "Finding identifiers", []string{"guardduty", "list-findings", "--detector-id={id}"}},
 	{"finding-data", "detector-findings", "FindingIds", "", "Finding data", []string{"guardduty", "get-findings", "--detector-id={parent}", "--finding-ids={id}"}},
 	{"rule-compliance", "config-rules", "ConfigRules", "ConfigRuleName", "Compliance data", []string{"configservice", "get-compliance-details-by-config-rule", "--config-rule-name={id}"}},
-	{"table-items", "dynamodb-tables", "TableNames", "", "Items", []string{"dynamodb", "scan", "--table-name={id}"}},
+	{"table-items", "dynamodb-tables", "TableNames", "", "Items", []string{"dynamodb", "scan", "--table-name={id}", "--no-paginate", "--limit=100"}},
 	{"log-streams", "log-groups", "logGroups", "logGroupName", "Streams", []string{"logs", "describe-log-streams", "--log-group-name={id}"}},
 	{"log-events", "log-streams", "logStreams", "logStreamName", "Events", []string{"logs", "get-log-events", "--log-group-name={parent}", "--log-stream-name={id}"}},
 	{"zone-records", "route53-zones", "HostedZones", "Id", "DNS records", []string{"route53", "list-resource-record-sets", "--hosted-zone-id={id}"}},
@@ -69,10 +69,25 @@ func dataEdgeFor(id string) (dataEdge, bool) {
 	return dataEdge{}, false
 }
 
+func validDataToken(operation, token string) bool {
+	if token == "" {
+		return true
+	}
+	switch operation {
+	case "log-events":
+		return validPageToken(token)
+	case "table-items":
+		var key map[string]json.RawMessage
+		return json.Unmarshal([]byte(token), &key) == nil && len(key) > 0
+	default:
+		return false
+	}
+}
+
 func validateDataState(state mountState) error {
 	edge, ok := dataEdgeFor(state.Operation)
 	switch {
-	case !ok || !validProfile(state.Profile) || !validRegion(state.Region) || !validIdentifier(state.Identifier) || state.TypeName != "" || !validPageToken(state.Token) || (state.Token != "" && state.Operation != "log-events"):
+	case !ok || !validProfile(state.Profile) || !validRegion(state.Region) || !validIdentifier(state.Identifier) || state.TypeName != "" || !validDataToken(state.Operation, state.Token):
 		return fmt.Errorf("invalid AWS data state: expected profile, region, allowlisted query and resource identifier")
 	case strings.Contains(strings.Join(edge.command, " "), "{parent}") && !validIdentifier(state.Key):
 		return fmt.Errorf("invalid AWS %s data state: missing parent resource identifier", state.Operation)
@@ -96,6 +111,8 @@ func dataArgs(edge dataEdge, state mountState) []string {
 		}
 	}
 	switch {
+	case edge.id == "table-items" && state.Token != "":
+		command = append(command, "--exclusive-start-key="+state.Token)
 	case edge.id == "log-events":
 		command = append(command, "--start-from-head")
 		switch {
@@ -119,6 +136,12 @@ func validDataReadInvocation(args []string) bool {
 	for _, edge := range dataEdges {
 		candidate := prefix
 		switch {
+		case edge.id == "table-items" && len(candidate) == len(edge.command)+1:
+			token, ok := strings.CutPrefix(candidate[len(candidate)-1], "--exclusive-start-key=")
+			if !ok || token == "" || !validDataToken(edge.id, token) {
+				continue
+			}
+			candidate = candidate[:len(candidate)-1]
 		case edge.id == "log-events":
 			switch {
 			case len(candidate) == len(edge.command)+2 && strings.HasPrefix(candidate[len(candidate)-1], "--next-token=") && validPageToken(strings.TrimPrefix(candidate[len(candidate)-1], "--next-token=")):
@@ -166,36 +189,35 @@ func listAWSData(config awsConfig, state mountState) ([]driverlib.Resource, map[
 	default:
 	}
 	out, err := runReadOnlyAWS(config, dataArgs(edge, state))
-	switch {
-	case err != nil:
+	if err != nil {
 		return nil, nil, err
-	default:
-		resources, children, err := listAWSDataResources(out, state)
-		switch {
-		case err != nil:
-			return nil, nil, err
-		case edge.id == "log-events":
-			var page struct{ NextForwardToken string }
-			switch err := json.Unmarshal(out, &page); {
-			case err != nil:
-				return nil, nil, fmt.Errorf("invalid log event page: %v", err)
-			case !validPageToken(page.NextForwardToken):
-				return nil, nil, fmt.Errorf("invalid log event continuation token")
-			case page.NextForwardToken != "" && page.NextForwardToken != state.Token:
-				state.Token = page.NextForwardToken
-				raw, err := encodeMountState(state)
-				switch {
-				case err != nil:
-					return nil, nil, err
-				default:
-					resources = append(resources, driverlib.Resource{Name: "[next page]", Kind: "aws"})
-					children["[next page]"] = raw
-				}
-			default:
-			}
-		default:
+	}
+	return listAWSDataResources(out, state)
+}
+
+func nextAWSDataPage(out []byte, state mountState) (string, error) {
+	switch state.Operation {
+	case "log-events":
+		var page struct{ NextForwardToken string }
+		if err := json.Unmarshal(out, &page); err != nil {
+			return "", fmt.Errorf("invalid log event page for %q: %w", state.Identifier, err)
 		}
-		return resources, children, nil
+		if !validDataToken(state.Operation, page.NextForwardToken) {
+			return "", fmt.Errorf("invalid log event continuation token for %q", state.Identifier)
+		}
+		return page.NextForwardToken, nil
+	case "table-items":
+		var page struct{ LastEvaluatedKey map[string]json.RawMessage }
+		if err := json.Unmarshal(out, &page); err != nil {
+			return "", fmt.Errorf("invalid DynamoDB page for %q: %w", state.Identifier, err)
+		}
+		if len(page.LastEvaluatedKey) == 0 {
+			return "", nil
+		}
+		key, err := json.Marshal(page.LastEvaluatedKey)
+		return string(key), err
+	default:
+		return "", nil
 	}
 }
 
@@ -272,6 +294,22 @@ func listAWSDataResources(out []byte, state mountState) ([]driverlib.Resource, m
 	case "rds-instances", "rds-clusters", "elasticache-clusters":
 		resources = append(resources, driverlib.Resource{Name: "Records require a database connection and database credentials; AWS management APIs only return configuration.", Kind: "error"})
 	default:
+	}
+	token, err := nextAWSDataPage(out, state)
+	if err != nil {
+		return nil, nil, err
+	}
+	if token != "" && token == state.Token && state.Operation == "table-items" {
+		return nil, nil, fmt.Errorf("DynamoDB scan of table %q repeated its continuation key", state.Identifier)
+	}
+	if token != "" && token != state.Token {
+		state.Token = token
+		raw, err := encodeMountState(state)
+		if err != nil {
+			return nil, nil, err
+		}
+		resources = append(resources, driverlib.Resource{Name: "[next page]", Kind: "aws"})
+		children["[next page]"] = raw
 	}
 	return resources, children, nil
 }

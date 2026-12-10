@@ -227,7 +227,11 @@ func lanceHelperPath() (string, error) {
 		return "", fmt.Errorf("cannot locate Lance row reader: DATATREE_LANCE_HELPER is unset and executable path lookup failed: %v", executableErr)
 	default:
 	}
-	directory := filepath.Dir(executable)
+	resolved, err := filepath.EvalSymlinks(executable)
+	if err != nil {
+		return "", fmt.Errorf("cannot resolve Datatree executable %q to locate its Lance reader: %w", executable, err)
+	}
+	directory := filepath.Dir(resolved)
 	candidates := []string{
 		filepath.Join(directory, "datatree-lance-helper"),
 		filepath.Join(directory, "lance_helper", "target", "release", "datatree-lance-helper"),
