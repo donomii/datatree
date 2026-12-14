@@ -859,7 +859,7 @@ state:
     flat_list: linear view of visible (expanded) nodes
     selected_id: stable identifier of currently selected node (invariant anchor)
     cursor_index: index in flat_list matching selected_id
-    preview: content, kind (text, hex, sixel, halfblock, ascii), scroll
+    preview: content, kind (text, sixel, halfblock, ascii), scroll
     search: query string, active match list
     workers: active background goroutine count
     sixel_supported: boolean capability flag
@@ -917,7 +917,7 @@ preview formatting:
         else:
             render 24-bit ANSI truecolor half-block (▀) graphics with ANSI-aware column padding
     else:
-        render 16-byte hex dump with offset and ASCII sidebar
+        state the size and any recognised format, and offer o to open and f to filter; never dump hex
 
 speedsearch workflow:
     on '/':

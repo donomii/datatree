@@ -345,7 +345,7 @@ func startBackgroundPreview(ctx context.Context, store *Store, node *TUINode, re
 			// generic content
 		}
 
-		kind, text := formatContentPreview(data, n.Kind)
+		kind, text := formatContentPreview(data, n.Kind, n.Size)
 		if previewCtx.Err() != nil {
 			return
 		} else {
