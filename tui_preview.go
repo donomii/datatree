@@ -15,7 +15,6 @@ import (
 
 const (
 	maxPreviewTextBytes = 256 * 1024
-	maxPreviewHexBytes  = 4096
 )
 
 // isMountStateKind reports kinds whose handle bytes are a driver mount state, not content.
@@ -70,49 +69,27 @@ func formatJSONPreview(b []byte) (string, bool) {
 	}
 }
 
-func formatHexDump(b []byte, maxBytes int) string {
-	if len(b) > maxBytes {
-		b = b[:maxBytes]
+// formatBinarySummary describes binary content in words instead of dumping its bytes.
+func formatBinarySummary(b []byte, kind string, size int64) string {
+	if size < int64(len(b)) {
+		size = int64(len(b))
 	} else {
-		// within limit
+		// the node size covers the bytes read
 	}
+	detected := driverlib.DetectKind(b)
 	var sb strings.Builder
-	for i := 0; i < len(b); i += 16 {
-		chunkEnd := i + 16
-		if chunkEnd > len(b) {
-			chunkEnd = len(b)
-		} else {
-			// complete chunk
-		}
-		chunk := b[i:chunkEnd]
-
-		sb.WriteString(fmt.Sprintf("%08x  ", i))
-		for j := 0; j < 16; j++ {
-			if j == 8 {
-				sb.WriteString(" ")
-			} else {
-				// normal spacing
-			}
-			if j < len(chunk) {
-				sb.WriteString(fmt.Sprintf("%02x ", chunk[j]))
-			} else {
-				sb.WriteString("   ")
-			}
-		}
-		sb.WriteString(" |")
-		for _, ch := range chunk {
-			if ch >= 32 && ch <= 126 {
-				sb.WriteByte(ch)
-			} else {
-				sb.WriteByte('.')
-			}
-		}
-		sb.WriteString("|\n")
+	sb.WriteString(fmt.Sprintf("Binary data, %s (%d bytes).\n", strings.TrimSpace(formatHumanSize(size)), size))
+	switch {
+	case detected != "" && detected != "raw" && detected != "text" && detected != kind:
+		sb.WriteString(fmt.Sprintf("It looks like %s data.\n", detected))
+	default:
+		// no recognisable signature beyond the node kind
 	}
+	sb.WriteString("\nPress o to open it in the system viewer, or f to read it with a filter.\n")
 	return sb.String()
 }
 
-func formatContentPreview(b []byte, kind string) (string, string) {
+func formatContentPreview(b []byte, kind string, size int64) (string, string) {
 	if len(b) == 0 {
 		return "text", "(empty file, 0 bytes)"
 	} else if mime := driverlib.AudioMIME(b); mime != "" {
@@ -128,7 +105,7 @@ func formatContentPreview(b []byte, kind string) (string, string) {
 			return "text", string(b)
 		}
 	} else {
-		return "hex", formatHexDump(b, maxPreviewHexBytes)
+		return "text", formatBinarySummary(b, kind, size)
 	}
 }
 

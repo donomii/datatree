@@ -681,6 +681,11 @@ func runHostSelfTest() error {
 		return fmt.Errorf("additional format self-test failed: %v", err)
 	default:
 	}
+	switch err := checkSQLiteTree(store, fixtureDir); {
+	case err != nil:
+		return fmt.Errorf("SQLite tree self-test failed: %v", err)
+	default:
+	}
 	switch err := checkURLOpeningAndDriver(fixtureDir); {
 	case err != nil:
 		return fmt.Errorf("URL and speedsearch self-test failed: %v", err)

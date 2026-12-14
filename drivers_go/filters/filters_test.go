@@ -16,6 +16,7 @@ func childBytes(t *testing.T, resources []driverlib.Resource, children map[strin
 		switch resource.Name {
 		case name:
 			data, exists := children[resource.Key]
+			data, _ = readFilterChild(resource.Key, data, 0, -1)
 			switch exists {
 			case true:
 				return data

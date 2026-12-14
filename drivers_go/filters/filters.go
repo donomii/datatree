@@ -14,7 +14,7 @@ func Run(name string) bool {
 	case !ok:
 		return false
 	default:
-		driverlib.Run(name, list)
+		driverlib.RunWithReader(name, driverlib.WithSource(list), readFilterChild)
 		return true
 	}
 }
@@ -36,6 +36,7 @@ func Parser(name string) (driverlib.ListFunc, bool) {
 		"asn1_driver": listASN1, "protobuf_driver": listProtobuf,
 		"sqlite_driver": listSQLite, "riff_driver": listRIFF,
 		"mp4_driver": listMP4, "lance_driver": listLance,
+		"sqlitepart_driver": listSQLitePart,
 		"audio_driver": listAudio,
 	}
 	list, ok := parsers[name]

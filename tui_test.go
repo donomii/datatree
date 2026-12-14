@@ -257,7 +257,7 @@ func TestTUISearchFilter(t *testing.T) {
 
 func TestTUIPreviewFormatting(t *testing.T) {
 	jsonText := []byte(`{"message":"hello","count":42}`)
-	kind, content := formatContentPreview(jsonText, "json")
+	kind, content := formatContentPreview(jsonText, "json", int64(len(jsonText)))
 	if kind != "text" {
 		t.Fatalf("expected text preview for JSON, got %s", kind)
 	} else if !strings.Contains(content, "hello") {
@@ -267,13 +267,15 @@ func TestTUIPreviewFormatting(t *testing.T) {
 	}
 
 	binaryData := []byte{0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0x00, 0x00}
-	kind, hexOut := formatContentPreview(binaryData, "binary")
-	if kind != "hex" {
-		t.Fatalf("expected hex preview for binary, got %s", kind)
-	} else if !strings.Contains(hexOut, "7f 45 4c 46") {
-		t.Fatalf("expected hex bytes in output, got: %s", hexOut)
+	kind, summary := formatContentPreview(binaryData, "binary", 5000)
+	if kind != "text" {
+		t.Fatalf("expected text summary for binary, got %s", kind)
+	} else if !strings.Contains(summary, "Binary data, 4.9 KB (5000 bytes).") {
+		t.Fatalf("expected binary size summary, got: %s", summary)
+	} else if strings.Contains(summary, "7f 45") || strings.Contains(summary, "00000000") {
+		t.Fatalf("expected no hex dump in binary summary, got: %s", summary)
 	} else {
-		// formatted hex
+		// described in words
 	}
 }
 
