@@ -36,7 +36,8 @@ func AdditionalFilters() []FilterInfo {
 		{"pem_driver", "pem", "Decode each PEM block to its DER or other original payload bytes, without decrypting keys.", []string{".pem", ".crt", ".key", ".pub"}, true},
 		{"asn1_driver", "asn1", "Browse ASN.1 DER values and constructed children, including certificates and unencrypted keys.", []string{".der", ".cer"}, false},
 		{"protobuf_driver", "protobuf", "Inspect Protocol Buffers wire fields by number and wire type; length-delimited fields remain exact bytes because no schema is assumed.", []string{".pb", ".protobuf"}, false},
-		{"sqlite_driver", "sqlite", "Browse SQLite tables, rows and exact BLOB cells in an isolated read-only in-memory database.", []string{".sqlite", ".sqlite3", ".db", ".db3"}, false},
+		{"sqlite_driver", "sqlite", "Browse a SQLite database: header metadata, schema, tables, views, columns, indexes, foreign keys, triggers, rows and exact BLOB cells, in an isolated read-only in-memory database.", []string{".sqlite", ".sqlite3", ".db", ".db3"}, false},
+		{"sqlitepart_driver", "sqlitepart", "Open one generated part of a SQLite database, such as its tables, one view or a page of rows; the part carries the complete database snapshot.", nil, false},
 		{"riff_driver", "riff", "Browse RIFF chunks in WAVE, AVI and WebP containers as original bytes.", []string{".avi"}, false},
 		{"mp4_driver", "mp4", "Browse ISO base media boxes in MP4, MOV, M4A, AVIF and HEIF containers as original bytes.", []string{".mp4", ".mov", ".m4v", ".heic", ".heif", ".avif"}, false},
 		{"lance_driver", "lance", "Browse Lance version 2 rows, schema, column metadata and global buffers while retaining the complete source file.", []string{".lance"}, false},
@@ -87,7 +88,7 @@ func DetectKind(raw []byte) string {
 		{[]byte("PK\x03\x04"), "archive"}, {[]byte("PK\x05\x06"), "archive"},
 		{[]byte{0x1f, 0x8b}, "gzip"}, {[]byte("BZh"), "bzip2"},
 		{[]byte{0xfd, '7', 'z', 'X', 'Z', 0}, "xz"}, {[]byte{0x28, 0xb5, 0x2f, 0xfd}, "zstd"},
-		{[]byte("SQLite format 3\x00"), "sqlite"}, {[]byte("RIFF"), "riff"},
+		{[]byte("SQLite format 3\x00"), "sqlite"}, {[]byte("datatree-sqlite-part-v1\n"), "sqlitepart"}, {[]byte("RIFF"), "riff"},
 		{[]byte("%PDF-"), "pdf"}, {[]byte("\x89PNG\r\n\x1a\n"), "image"},
 		{[]byte{0xff, 0xd8, 0xff}, "image"}, {[]byte("GIF8"), "image"}, {[]byte("BM"), "image"},
 	}

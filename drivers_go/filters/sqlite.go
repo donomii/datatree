@@ -14,108 +14,112 @@ import (
 	"github.com/ncruces/go-sqlite3/ext/serdes"
 )
 
+// listSQLite shows a database as its metadata, complete schema, the
+// sqlite_schema catalog, and groups of tables, views, indexes and triggers.
 func listSQLite(raw []byte) ([]driverlib.Resource, map[string][]byte, error) {
+	db, err := openSQLite(raw)
+	switch {
+	case err != nil:
+		return nil, nil, err
+	default:
+	}
+	defer db.Close()
+	catalog, err := sqliteCatalog(db)
+	switch {
+	case err != nil:
+		return nil, nil, err
+	default:
+	}
+	metadata, err := sqliteDatabaseMetadata(db, raw, catalog)
+	switch {
+	case err != nil:
+		return nil, nil, err
+	default:
+	}
+	children := map[string][]byte{}
+	resources := appendChild(nil, children, "[database]", "json", metadata)
+	resources = appendSQLiteSchema(resources, children, catalog)
+	resources = appendSQLiteGroups(resources, children, catalog, raw)
+	resources, err = appendSQLiteIndexes(resources, children, db, catalog, "")
+	switch {
+	case err != nil:
+		return nil, nil, err
+	default:
+		return appendSQLiteTriggers(resources, children, catalog, ""), children, nil
+	}
+}
+
+// openSQLite restores a snapshot into an isolated, query-only memory database.
+func openSQLite(raw []byte) (*sqlite3.Conn, error) {
 	switch {
 	case !bytes.HasPrefix(raw, []byte("SQLite format 3\x00")):
-		return nil, nil, fmt.Errorf("cannot browse SQLite: expected a SQLite 3 database header")
+		return nil, fmt.Errorf("cannot browse SQLite: expected a SQLite 3 database header")
 	default:
 	}
 	db, err := sqlite3.Open(":memory:")
 	switch {
 	case err != nil:
-		return nil, nil, fmt.Errorf("cannot create isolated SQLite reader: %v", err)
+		return nil, fmt.Errorf("cannot create isolated SQLite reader: %v", err)
 	default:
 	}
-	defer db.Close()
 	switch err := serdes.Deserialize(db, "main", raw); {
 	case err != nil:
-		return nil, nil, fmt.Errorf("cannot read SQLite snapshot (a complete standalone database is required): %v", err)
+		db.Close()
+		return nil, fmt.Errorf("cannot read SQLite snapshot (a complete standalone database is required): %v", err)
 	default:
 	}
 	switch _, err := db.Config(sqlite3.DBCONFIG_DEFENSIVE, true); {
 	case err != nil:
-		return nil, nil, fmt.Errorf("cannot enable defensive SQLite browsing: %v", err)
+		db.Close()
+		return nil, fmt.Errorf("cannot enable defensive SQLite browsing: %v", err)
 	default:
 	}
 	switch err := db.Exec("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; PRAGMA temp_store=MEMORY;"); {
 	case err != nil:
-		return nil, nil, fmt.Errorf("cannot enforce read-only SQLite browsing: %v", err)
+		db.Close()
+		return nil, fmt.Errorf("cannot enforce read-only SQLite browsing: %v", err)
 	default:
-	}
-	statement, _, err := db.Prepare("SELECT name, sql FROM sqlite_schema WHERE type='table' ORDER BY name")
-	switch {
-	case err != nil:
-		return nil, nil, fmt.Errorf("cannot list SQLite tables: %v", err)
-	default:
-	}
-	defer statement.Close()
-	var resources []driverlib.Resource
-	children := map[string][]byte{}
-	for statement.Step() {
-		name, schema := statement.ColumnText(0), statement.ColumnText(1)
-		data, err := sqliteTable(db, name, schema)
-		switch {
-		case err != nil:
-			resources = append(resources, driverlib.Resource{Name: fmt.Sprintf("cannot read SQLite table %q: %v", name, err), Kind: "error"})
-		default:
-			resources = appendChild(resources, children, name, "bundle", data)
-		}
-	}
-	switch err := statement.Err(); {
-	case err != nil:
-		return nil, nil, fmt.Errorf("cannot finish listing SQLite tables: %v", err)
-	default:
-		return resources, children, nil
+		return db, nil
 	}
 }
 
-func sqliteTable(db *sqlite3.Conn, name, schema string) ([]byte, error) {
-	statement, _, err := db.Prepare(`SELECT * FROM "` + strings.ReplaceAll(name, `"`, `""`) + `"`)
+// sqliteCell converts one result column to exact bytes and a routing kind.
+func sqliteCell(statement *sqlite3.Stmt, column int) (driverlib.ByteEntry, error) {
+	kind := "json"
+	var data []byte
+	switch statement.ColumnType(column) {
+	case sqlite3.NULL:
+		data = []byte("null")
+	case sqlite3.INTEGER:
+		data = []byte(strconv.FormatInt(statement.ColumnInt64(column), 10))
+	case sqlite3.FLOAT:
+		data = []byte(strconv.FormatFloat(statement.ColumnFloat(column), 'g', -1, 64))
+		kind = "text"
+	case sqlite3.TEXT:
+		data = bytes.Clone(statement.ColumnRawText(column))
+		kind = sqliteTextKind(data)
+	case sqlite3.BLOB:
+		data = statement.ColumnBlob(column, nil)
+		kind = driverlib.DetectKind(data)
+	default:
+		return driverlib.ByteEntry{}, fmt.Errorf("unexpected SQLite column type for %s", statement.ColumnName(column))
+	}
+	return driverlib.ByteEntry{Name: statement.ColumnName(column), Kind: kind, Data: data}, nil
+}
+
+// sqliteTextKind lets JSON text cells open as JSON; other text stays text.
+func sqliteTextKind(data []byte) string {
+	trimmed := bytes.TrimSpace(data)
 	switch {
-	case err != nil:
-		return nil, err
+	case len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid(trimmed):
+		return "json"
 	default:
+		return "text"
 	}
-	defer statement.Close()
-	entries := []driverlib.ByteEntry{{Name: "[schema]", Kind: "text", Data: []byte(schema)}}
-	for row := 0; statement.Step(); row++ {
-		var cells []driverlib.ByteEntry
-		for column := 0; column < statement.ColumnCount(); column++ {
-			kind := "json"
-			var data []byte
-			switch statement.ColumnType(column) {
-			case sqlite3.NULL:
-				data = []byte("null")
-			case sqlite3.INTEGER:
-				data = []byte(strconv.FormatInt(statement.ColumnInt64(column), 10))
-			case sqlite3.FLOAT:
-				data = []byte(strconv.FormatFloat(statement.ColumnFloat(column), 'g', -1, 64))
-				kind = "text"
-			case sqlite3.TEXT:
-				data = bytes.Clone(statement.ColumnRawText(column))
-				kind = "text"
-			case sqlite3.BLOB:
-				data = statement.ColumnBlob(column, nil)
-				kind = driverlib.DetectKind(data)
-			default:
-				return nil, fmt.Errorf("unexpected SQLite column type for %s", statement.ColumnName(column))
-			}
-			cells = append(cells, driverlib.ByteEntry{Name: statement.ColumnName(column), Kind: kind, Data: data})
-		}
-		data, err := encodeBundle(cells)
-		switch {
-		case err != nil:
-			return nil, err
-		default:
-			entries = append(entries, driverlib.ByteEntry{Name: fmt.Sprintf("[%d]", row), Kind: "bundle", Data: data})
-		}
-	}
-	switch err := statement.Err(); {
-	case err != nil:
-		return nil, err
-	default:
-		return encodeBundle(entries)
-	}
+}
+
+func sqliteQuote(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
 func encodeBundle(entries []driverlib.ByteEntry) ([]byte, error) {

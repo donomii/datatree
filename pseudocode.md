@@ -643,9 +643,25 @@ encodings:
 SQLite:
     restore a complete snapshot into a separate memory-only database
     enable query-only/defensive settings and disable trusted schema
-    list tables, rows and exact typed cell payloads, including binary BLOBs
-    serialize table/row containers as validated datatree-bytes-v1 bundles
+    database: [database] header metadata, [schema] text, [sqlite_schema] rows,
+        lazy [tables] and [views] parts, every index in [indexes], every trigger in [triggers]
+    part bytes = "datatree-sqlite-part-v1\n" + selector JSON + "\n" + complete database
+    store a part child as (selector in its key, shared database bytes)
+    on a range read of a part child, join the header and database, copying only when the range covers the header
+    tables/views part: one part per object, sorted by name
+    table/view part: [schema], [info], [columns], [indexes], [foreign keys], [triggers], lazy [rows]
+    rows part:
+        total = limit, or count(*) when no limit is given
+        if total > 1000:
+            span = 1000
+            while ceil(total / span) > 1000: span = span * 1000
+            emit one rows part per span named [first-last]
+        else:
+            select rowid as [rowid] first and order by rowid for ordinary rowid tables, using oid or _rowid_ when a column shadows rowid
+            emit each row as a bundle of exact typed cell payloads named [position], including binary BLOBs
+    serialize index, trigger and row containers as validated datatree-bytes-v1 bundles
     reject provider/action kinds when opening bundles
+    reject unknown parts, unknown selector fields and missing objects
 
 Lance:
     require a version 2 footer ending in LANC
