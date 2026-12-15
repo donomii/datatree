@@ -40,9 +40,9 @@ func renderBottomBar(state *TUIState, width int, startRow int, rows []string) st
 	} else if state.urlPromptMode {
 		guide = " Enter:Open URL or Path  Esc:Cancel  Bksp:Delete"
 	} else if len(rows) > available {
-		guide = fmt.Sprintf(" J/K:Scroll message  %d-%d of %d", state.statusScroll+1, state.statusScroll+available, len(rows))
+		guide = fmt.Sprintf(" [ ]:Scroll message  %d-%d of %d", state.statusScroll+1, state.statusScroll+available, len(rows))
 	} else if state.previewFocused {
-		guide = " [PREVIEW] ↑↓/jk:Scroll  PgUp/PgDn:Page  g/G:Top/End  Tab/Esc/←:Back to Tree  o:Open External  q:Quit"
+		guide = " [PREVIEW] ↑↓/jk:Scroll  PgUp/PgDn:Page  Home/End:Top/Bottom  Tab/Esc/←:Back to Tree  o:Open External  q:Quit"
 	} else {
 		// normal tree guide
 	}
@@ -73,12 +73,12 @@ func renderHelpModal(width int, height int) string {
 
 	helpLines := []string{
 		"            DATATREE TERMINAL USER INTERFACE HELP              ",
-		"                                                               ",
+		"          Command letters work in either case.                 ",
 		" Navigation:                                                   ",
 		"   ↑ / k / Ctrl-P      Move cursor up                          ",
 		"   ↓ / j / Ctrl-N      Move cursor down                        ",
 		"   PageUp / PageDown   Move page up / down (10 items)          ",
-		"   Home / End / g / G  Jump to top / bottom                    ",
+		"   Home or g / End     Jump to top / bottom                    ",
 		"                                                               ",
 		" Expanding & Collapsing (Multiple ways):                       ",
 		"   Enter / → / l       Expand branch or enter first child      ",
@@ -93,13 +93,13 @@ func renderHelpModal(width int, height int) string {
 		"     ↑↓ / Tab in Search Navigate matches live while searching  ",
 		"   Tab                 Switch focus between Tree & Preview     ",
 		"   v / p               Toggle split preview pane               ",
-		"   J / K               Quick-scroll preview pane               ",
+		"   [ / ]               Scroll preview or message up / down     ",
 		"   o / x               Open selected file                     ",
 		"   Play / Stop         Audio actions under an expanded file   ",
 		"   b                   Toggle bookmark on selected item        ",
 		"   u                   Open URL (s3/k8s/http/file) or path     ",
 		"   f                   Select byte-filter driver on item       ",
-		"   R / Ctrl-R          Reload / refresh node                   ",
+		"   r / Ctrl-R          Reload / refresh node                   ",
 		"   ? / F1              Toggle this help dialog                 ",
 		"   q / Ctrl-C          Quit Datatree TUI                       ",
 		"                                                               ",

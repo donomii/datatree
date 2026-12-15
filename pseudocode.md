@@ -871,6 +871,7 @@ event loop:
     loop until running is false:
         wait for event from event queue or periodic animation ticker
         on key event:
+            accept command letters in either case and preserve text entered in search and location prompts
             dispatch key (navigation, expansion, preview, search, bookmark, viewer, quit)
             render screen
         on node_loaded / node_failed event:
@@ -914,7 +915,7 @@ preview formatting:
     wrap the contents and status to their available display columns
     preserve newlines, keep character clusters intact, and split long paths where necessary
     count visual rows for navigation and reflow from the original message after a resize
-    if a status message exceeds the screen, use J and K to read the remaining lines
+    if a status message exceeds the screen, use the bracket keys to read the remaining lines
     if data is plausibly text (valid UTF-8 and printable chars >= 85%):
         if kind is JSON:
             format with 2-space indentation

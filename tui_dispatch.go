@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"datahumper/drivers_go/driverlib"
 	urldriver "datahumper/drivers_go/url_driver"
@@ -128,7 +129,7 @@ func dispatchKeyEvent(state *TUIState, key TUIKey, eventChan chan<- TUIEvent) {
 }
 
 func handleHelpKey(state *TUIState, key TUIKey) {
-	if key.Type == KeyEscape || key.Type == KeyEnter || key.Type == KeyF1 || key.Type == KeySpace || (key.Type == KeyRune && (key.Rune == 'q' || key.Rune == '?')) {
+	if key.Type == KeyEscape || key.Type == KeyEnter || key.Type == KeyF1 || key.Type == KeySpace || (key.Type == KeyRune && (unicode.ToLower(key.Rune) == 'q' || key.Rune == '?')) {
 		state.showHelp = false
 	} else {
 		// ignore other keys while in help
@@ -150,6 +151,7 @@ func handleFilterPickerKey(state *TUIState, key TUIKey, eventChan chan<- TUIEven
 			// at bottom
 		}
 	case KeyRune:
+		key.Rune = unicode.ToLower(key.Rune)
 		if key.Rune == 'k' && state.filterCursor > 0 {
 			state.filterCursor--
 		} else if key.Rune == 'j' && state.filterCursor+1 < len(state.filterChoices) {
@@ -273,15 +275,17 @@ func handlePreviewFocusedKey(state *TUIState, key TUIKey, eventChan chan<- TUIEv
 	case KeyF1:
 		state.showHelp = true
 	case KeyRune:
-		switch key.Rune {
+		switch unicode.ToLower(key.Rune) {
 		case 'j':
 			scrollPreview(state, 1)
 		case 'k':
 			scrollPreview(state, -1)
 		case 'g':
 			scrollPreview(state, -100000)
-		case 'G':
-			scrollPreview(state, 100000)
+		case ']':
+			scrollMessage(state, 5)
+		case '[':
+			scrollMessage(state, -5)
 		case 'h':
 			state.previewFocused = false
 			state.statusMessage = "Tree pane focused"
@@ -360,7 +364,7 @@ func handleNormalModeKey(state *TUIState, key TUIKey, eventChan chan<- TUIEvent)
 }
 
 func handleNormalRune(state *TUIState, r rune, eventChan chan<- TUIEvent) {
-	switch r {
+	switch unicode.ToLower(r) {
 	case 'j':
 		moveCursor(state, 1, eventChan)
 	case 'k':
@@ -376,8 +380,6 @@ func handleNormalRune(state *TUIState, r rune, eventChan chan<- TUIEvent) {
 		collapseCurrentOrParent(state, eventChan)
 	case 'g':
 		moveCursor(state, -100000, eventChan)
-	case 'G':
-		moveCursor(state, 100000, eventChan)
 	case 'q':
 		state.running = false
 	case '?':
@@ -406,11 +408,11 @@ func handleNormalRune(state *TUIState, r rune, eventChan chan<- TUIEvent) {
 	case 'u':
 		state.urlPromptMode = true
 		state.urlPromptText = ""
-	case 'R':
+	case 'r':
 		reloadCurrentNode(state, eventChan)
-	case 'J':
+	case ']':
 		scrollMessage(state, 5)
-	case 'K':
+	case '[':
 		scrollMessage(state, -5)
 	default:
 	}

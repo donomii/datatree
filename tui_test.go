@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/rivo/uniseg"
 )
@@ -82,7 +83,7 @@ func TestFailedExpansionAndStatusWrap(t *testing.T) {
 		t.Fatalf("missing task in wrapped status: %q", screen)
 	}
 	for range 4 {
-		handleNormalModeKey(state, TUIKey{Type: KeyRune, Rune: 'J'}, nil)
+		handleNormalModeKey(state, TUIKey{Type: KeyRune, Rune: ']'}, nil)
 	}
 	if screen = renderScreen(state); !strings.Contains(screen, "AccessDenied") {
 		t.Fatalf("missing cause in wrapped status: %q", screen)
@@ -139,6 +140,50 @@ func TestTUIAudioActionNodes(t *testing.T) {
 	enterOrExpandNode(state, events)
 	if stops != 1 {
 		t.Fatal("Stop did not stop its audio file")
+	}
+}
+
+func TestTUICommandCase(t *testing.T) {
+	for _, letter := range []func(rune) rune{unicode.ToLower, unicode.ToUpper} {
+		state := newTUIState(nil, "test", 96, 20, false)
+		state.rootNodes = buildTUINodesFromResources([]Resource{{Name: "one", Kind: "kv"}, {Name: "two", Kind: "kv"}}, "")
+		rebuildFlatList(state)
+		typeRune := func(r rune) { dispatchKeyEvent(state, TUIKey{Type: KeyRune, Rune: r}, nil) }
+		for i, r := range "jkjg" {
+			typeRune(letter(r))
+			if want := []int{1, 0, 1, 0}[i]; state.cursorIndex != want {
+				t.Fatalf("key %c selected row %d, expected %d", letter(r), state.cursorIndex, want)
+			}
+		}
+		typeRune(letter('f'))
+		if !state.showFilterPicker {
+			t.Fatalf("key %c did not open filters", letter('f'))
+		}
+		typeRune(letter('q'))
+		typeRune(letter('p'))
+		if state.showFilterPicker || state.previewPane {
+			t.Fatalf("expected %c to close filters and %c to close the preview", letter('q'), letter('p'))
+		}
+		typeRune(letter('u'))
+		for _, r := range "s3://Bucket/QQ.txt" {
+			typeRune(r)
+		}
+		if state.urlPromptText != "s3://Bucket/QQ.txt" {
+			t.Fatalf("path case changed to %q", state.urlPromptText)
+		}
+		dispatchKeyEvent(state, TUIKey{Type: KeyEscape}, nil)
+		typeRune('/')
+		for _, r := range "Qq" {
+			typeRune(r)
+		}
+		if state.searchQuery != "Qq" {
+			t.Fatalf("search case changed to %q", state.searchQuery)
+		}
+		dispatchKeyEvent(state, TUIKey{Type: KeyEscape}, nil)
+		typeRune(letter('q'))
+		if state.running {
+			t.Fatalf("key %c did not quit", letter('q'))
+		}
 	}
 }
 
