@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"time"
@@ -10,6 +11,9 @@ import (
 )
 
 func parseTerminalInput(buf []byte) []TUIKey {
+	if bytes.IndexByte(buf, 0x03) >= 0 {
+		return []TUIKey{{Type: KeyCtrlC}}
+	}
 	keys := make([]TUIKey, 0, 4)
 	i := 0
 	for i < len(buf) {
@@ -83,8 +87,6 @@ func parseTerminalInput(buf []byte) []TUIKey {
 				keys = append(keys, TUIKey{Type: KeyTab})
 			case 0x7f, 0x08:
 				keys = append(keys, TUIKey{Type: KeyBackspace})
-			case 0x03:
-				keys = append(keys, TUIKey{Type: KeyCtrlC})
 			case 0x04:
 				keys = append(keys, TUIKey{Type: KeyCtrlD})
 			case 0x06:

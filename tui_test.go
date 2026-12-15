@@ -44,6 +44,10 @@ func TestErrorSelectionAndResize(t *testing.T) {
 	}
 	for _, width := range []int{100, 37, 80} {
 		state.termWidth = width
+		rows := treeRows(state, treeColumns(state, width), 7, 1)
+		if len(rows) != 2 || !strings.Contains(rows[1], "Error") || strings.Contains(rows[1], "reading object") {
+			t.Fatalf("expected one short error title at width %d, got %q", width, rows)
+		}
 		scrollPreview(state, -10000)
 		if screen := renderScreen(state); !strings.Contains(screen, "Error reading object") || strings.Contains(screen, "\n") {
 			t.Fatalf("missing error start or unpositioned newline at width %d: %q", width, screen)
@@ -51,6 +55,15 @@ func TestErrorSelectionAndResize(t *testing.T) {
 		scrollPreview(state, 10000)
 		if screen := renderScreen(state); !strings.Contains(screen, "END-OF-ERROR") {
 			t.Fatalf("missing final line after scrolling at width %d: %q", width, screen)
+		}
+	}
+}
+
+func TestCtrlCQuitsEvenInsideEscapeSequences(t *testing.T) {
+	for _, input := range []string{"\x03", "\x1b\x03", "\x1b[\x03", "/some text\x03more"} {
+		keys := parseTerminalInput([]byte(input))
+		if len(keys) != 1 || keys[0].Type != KeyCtrlC {
+			t.Fatalf("expected only quit for %q, got %v", input, keys)
 		}
 	}
 }

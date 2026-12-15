@@ -257,7 +257,7 @@ function renderTree(status = "") {
         const branch = value instanceof ArchiveEntry ? value.kind === "zip" || value.kind === "json" : isBranch(value);
         plaque(x, -0.17, z, 1.17, value === driverError ? "Error" : name.slice(0, 90), branch ? "OPEN BRANCH" : "READ VALUE",
             branch ? "#455d52" : "#625141", action);
-        button(name, action);
+        button(value === driverError ? "Error" : name, action);
     });
     if (status) {
         plaque(0, -0.76, 0.2, 1.87, "Datatree", status.length > 100 ? "MESSAGE BELOW" : status, "#53466a");

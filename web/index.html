@@ -25,6 +25,7 @@
     .meta { color: #555; font-size: 0.85rem; }
     .expander, .recursive-expander { width: 1.4rem; display: inline-flex; justify-content: center; }
     .error, .kind-error code { color: #9b1c1c; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .kind-error .error { display: block; margin-top: 0.25rem; }
     .error { min-width: 0; max-width: 100%; font-size: 0.9rem; }
     .kind-error { align-items: flex-start; }
     .kind-error > span:last-child { flex: 1 1 12rem; }
@@ -467,14 +468,21 @@
         iconSpan.textContent = icon;
         const nameSpan = document.createElement('span');
         const code = document.createElement('code');
-        code.textContent = name;
+        code.textContent = r.kind === 'error' ? 'Error' : name;
         const meta = document.createElement('span');
         meta.className = 'meta';
         const sizeText = r.size >= 0 ? `${r.size} bytes` : 'size read on demand';
         meta.textContent = ` (${r.kind}, ${sizeText})`;
         
         nameSpan.appendChild(code);
-        if (r.kind !== 'error') nameSpan.appendChild(meta);
+        if (r.kind === 'error') {
+          const contents = document.createElement('span');
+          contents.className = 'error';
+          contents.textContent = name;
+          nameSpan.appendChild(contents);
+        } else {
+          nameSpan.appendChild(meta);
+        }
 
         // The expand arrow sits leftmost, directly beside the row it opens.
         // Non-expandable rows keep an empty expander so names line up.

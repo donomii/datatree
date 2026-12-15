@@ -108,45 +108,16 @@ func scrollMessage(state *TUIState, delta int) {
 	}
 }
 
-func errorTreeRows(state *TUIState, index, width int) []string {
-	node := state.flatList[index]
-	prefix := buildTreePrefix(state.flatList, index)
-	if visibleWidth(prefix)+12 > width {
-		prefix = ""
-	}
-	message := nodeMessage(node)
-	if node.Kind != "error" {
-		message = node.Name + ": " + message
-	}
-	return wrapMessage(prefix+"[ERR] "+message, width)
+func errorBelowTree(state *TUIState, width int) bool {
+	return state.previewKind == "error" && !state.previewLoading && !splitPreview(state, width)
 }
 
 func treeRows(state *TUIState, width, height int, maxSize int64) []string {
+	start := max(state.scrollOffset, state.cursorIndex-height+1)
 	var rows []string
-	for i := state.scrollOffset; i < len(state.flatList); i++ {
-		node := state.flatList[i]
-		selected := i == state.cursorIndex
-		if nodeMessage(node) == "" {
-			rows = append(rows, renderTreeRow(node, buildTreePrefix(state.flatList, i), selected, width, maxSize))
-		} else {
-			lines := errorTreeRows(state, i, width)
-			color := ansiFgBrightRed
-			if selected {
-				color = ansiBgDarkCyan + ansiFgBrightWhite + ansiBold
-				if !splitPreview(state, state.termWidth) {
-					lines = lines[min(state.previewScroll, max(0, len(lines)-height)):]
-				}
-			}
-			for _, line := range lines[:min(height, len(lines))] {
-				rows = append(rows, color+padMessage(line, width)+ansiReset)
-			}
-		}
-		if i <= state.cursorIndex && len(rows) > height {
-			rows = rows[len(rows)-height:]
-		}
-		if i >= state.cursorIndex && len(rows) >= height {
-			break
-		}
+	for i := start; i < len(state.flatList) && len(rows) < height; i++ {
+		prefix := buildTreePrefix(state.flatList, i)
+		rows = append(rows, renderTreeRow(state.flatList[i], prefix, i == state.cursorIndex, width, maxSize))
 	}
 	return rows
 }

@@ -905,9 +905,13 @@ rebuild flat list:
         cursor_index = 0
         selected_id = flat[0].id
 
+on Ctrl-C in any mode:
+    restore the terminal and exit with status 130 without printing a path or waiting for background work
+
 preview formatting:
-    for an error node or failed expansion, display the original message immediately without requesting bytes
-    wrap the tree entry, directory error, preview and status to their available display columns
+    keep the error title to one tree row and display the original message only in the contents area
+    when the side preview is unavailable, place the selected error contents below the tree
+    wrap the contents and status to their available display columns
     preserve newlines, keep character clusters intact, and split long paths where necessary
     count visual rows for navigation and reflow from the original message after a resize
     if a status message exceeds the screen, use J and K to read the remaining lines

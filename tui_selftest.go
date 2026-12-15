@@ -184,8 +184,17 @@ func checkTUIErrorMessage(store *Store) error {
 	for _, width := range []int{32, 80, 132} {
 		state.termWidth = width
 		screen := renderScreen(state)
-		rows := errorTreeRows(state, state.cursorIndex, treeColumns(state, width))
-		if strings.Join(rows, "") != "[ERR] "+node.Name {
+		treeWidth := treeColumns(state, width)
+		title := renderTreeRow(node, "", true, treeWidth, 1)
+		if !strings.Contains(title, "Error") || strings.Contains(title, "ZIP") || !strings.Contains(screen, title) {
+			return fmt.Errorf("expected a single Error title at width %d, got %q", width, title)
+		}
+		columns := width
+		if splitPreview(state, width) {
+			columns = width - treeWidth - 1
+		}
+		rows := previewRows(state, columns)
+		if strings.Join(rows, "") != node.Name {
 			return fmt.Errorf("ZIP error changed at width %d: expected %q, got %q", width, node.Name, rows)
 		}
 		for _, row := range rows {

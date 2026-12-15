@@ -263,8 +263,13 @@ func renderScreen(state *TUIState) string {
 	}
 
 	previewLines := make([]string, bodyHeight)
+	treeHeight := bodyHeight
 	if previewWidth > 0 {
 		previewLines = renderPreviewLines(state, previewWidth, bodyHeight)
+	} else if errorBelowTree(state, width) {
+		contentsHeight := min(max(1, bodyHeight-1), len(previewRows(state, width)))
+		treeHeight = bodyHeight - contentsHeight
+		previewLines = renderPreviewLines(state, width, contentsHeight)
 	} else {
 		// no preview pane
 	}
@@ -276,9 +281,13 @@ func renderScreen(state *TUIState) string {
 		// tree focused
 	}
 
-	tree := treeRows(state, treeWidth, bodyHeight, maxNodeSize)
+	tree := treeRows(state, treeWidth, treeHeight, maxNodeSize)
 	for row := 0; row < bodyHeight; row++ {
 		sb.WriteString(ansiMoveTo(row+2, 1))
+		if row >= treeHeight {
+			sb.WriteString(previewLines[row-treeHeight])
+			continue
+		}
 		treeCol := ""
 		if row < len(tree) {
 			treeCol = tree[row]

@@ -294,8 +294,8 @@ func scrollPreview(state *TUIState, delta int) {
 		columns = width
 	}
 	lineCount := len(previewRows(state, columns))
-	if node := getSelectedNode(state); node != nil && nodeMessage(node) != "" && !splitPreview(state, width) {
-		lineCount = len(errorTreeRows(state, state.cursorIndex, width))
+	if errorBelowTree(state, width) {
+		visibleRows = max(1, visibleRows-1)
 	}
 	maxScroll := lineCount - visibleRows
 	if maxScroll < 0 {
