@@ -10,7 +10,85 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode"
+
+	"github.com/rivo/uniseg"
 )
+
+func TestErrorTextWrapsWithoutLosingCharacters(t *testing.T) {
+	message := "Access denied while listing s3://reports/" + strings.Repeat("報告e\u0301", 30) + "|end"
+	for _, width := range []int{9, 31, 41, 80, 143} {
+		lines := wrapMessage(message, width)
+		if strings.Join(lines, "") != message {
+			t.Fatalf("width %d changed %q to %q", width, message, lines)
+		}
+		for _, line := range lines {
+			if uniseg.StringWidth(line) > width || strings.HasPrefix(line, "\u0301") {
+				t.Fatalf("invalid line at width %d: %q", width, line)
+			}
+		}
+	}
+	lines := wrapMessage("first\r\n\nnext\tfield\x1b[2J", 40)
+	if strings.Join(lines, "\n") != "first\n\nnext    field\\x1b[2J" {
+		t.Fatalf("unexpected terminal control handling: %q", lines)
+	}
+}
+
+func TestErrorSelectionAndResize(t *testing.T) {
+	state := newTUIState(nil, "test", 100, 10, false)
+	message := "Error reading object\n" + strings.Repeat("a", 900) + "\nEND-OF-ERROR"
+	state.rootNodes = buildTUINodesFromResources([]Resource{{Name: "first", Kind: "kv"}, {Name: message, Kind: "error"}}, "")
+	rebuildFlatList(state)
+	moveCursor(state, 1, nil)
+	if state.previewLoading || state.previewPending || state.previewContent != message {
+		t.Fatalf("expected the selected error immediately, got %q", state.previewContent)
+	}
+	for _, width := range []int{100, 37, 80} {
+		state.termWidth = width
+		rows := treeRows(state, treeColumns(state, width), 7, 1)
+		if len(rows) != 2 || !strings.Contains(rows[1], "Error") || strings.Contains(rows[1], "reading object") {
+			t.Fatalf("expected one short error title at width %d, got %q", width, rows)
+		}
+		scrollPreview(state, -10000)
+		if screen := renderScreen(state); !strings.Contains(screen, "Error reading object") || strings.Contains(screen, "\n") {
+			t.Fatalf("missing error start or unpositioned newline at width %d: %q", width, screen)
+		}
+		scrollPreview(state, 10000)
+		if screen := renderScreen(state); !strings.Contains(screen, "END-OF-ERROR") {
+			t.Fatalf("missing final line after scrolling at width %d: %q", width, screen)
+		}
+	}
+}
+
+func TestCtrlCQuitsEvenInsideEscapeSequences(t *testing.T) {
+	for _, input := range []string{"\x03", "\x1b\x03", "\x1b[\x03", "/some text\x03more"} {
+		keys := parseTerminalInput([]byte(input))
+		if len(keys) != 1 || keys[0].Type != KeyCtrlC {
+			t.Fatalf("expected only quit for %q, got %v", input, keys)
+		}
+	}
+}
+
+func TestFailedExpansionAndStatusWrap(t *testing.T) {
+	state := newTUIState(nil, "test", 42, 10, false)
+	state.rootNodes = []*TUINode{{ID: "bucket", Kind: "aws", Name: "reports", Expanded: true}}
+	rebuildFlatList(state)
+	message := strings.Repeat("long-path/", 55) + "\nAccessDenied"
+	handleTUIEvent(state, TUIEvent{Type: "node_failed", NodeID: "bucket", Error: message}, nil)
+	if state.previewContent != message || state.rootNodes[0].Expanded {
+		t.Fatalf("expected a retryable failure, got %q", state.previewContent)
+	}
+	screen := renderScreen(state)
+	if !strings.Contains(screen, "Failed to expand reports") {
+		t.Fatalf("missing task in wrapped status: %q", screen)
+	}
+	for range 4 {
+		handleNormalModeKey(state, TUIKey{Type: KeyRune, Rune: ']'}, nil)
+	}
+	if screen = renderScreen(state); !strings.Contains(screen, "AccessDenied") {
+		t.Fatalf("missing cause in wrapped status: %q", screen)
+	}
+}
 
 func TestTUICursorPathEncoding(t *testing.T) {
 	state := newTUIState(nil, "test", 80, 24, false)
@@ -62,6 +140,89 @@ func TestTUIAudioActionNodes(t *testing.T) {
 	enterOrExpandNode(state, events)
 	if stops != 1 {
 		t.Fatal("Stop did not stop its audio file")
+	}
+}
+
+func TestS3TreePath(t *testing.T) {
+	const root = "s3://reports/"
+	const query = "?profile=Reader&region=us-west-2"
+	for _, test := range []struct{ key, path string }{
+		{"", ""},
+		{"runs/Latest%20Run/", "|runs/|Latest Run/"},
+		{"runs/Latest%20Run/list%23one.tsv", "|runs/|Latest Run/|list#one.tsv"},
+	} {
+		path, err := s3TreePath(root + test.key + query)
+		want := "aws|Reader|[regions and resources]|us-west-2|[service catalog]|S3 buckets|reports" + test.path
+		if err != nil || strings.Join(path, "|") != want {
+			t.Fatalf("expected the full tree path %q, got %q: %v", want, path, err)
+		}
+	}
+}
+
+func TestTUIS3PreviewWindows(t *testing.T) {
+	state := newTUIState(nil, "test", 90, 23, false)
+	if size := previewPageBytes(state); size != 800 {
+		t.Fatalf("expected 800 bytes for 40 columns and 20 rows, got %d", size)
+	}
+	const size = 12910833189
+	first := previewWindow{length: 800}
+	second := first.adjacent(1, 800, size)
+	if second.offset != 800 || second.length != 800 {
+		t.Fatalf("expected the next 800 bytes, got %+v", second)
+	}
+	last := second.adjacent(100000, 800, size)
+	if last.offset != size-800 || !last.atEnd || last.adjacent(1, 800, size).length != 0 {
+		t.Fatalf("expected End to fetch just the last 800 bytes, got %+v", last)
+	}
+	text := []byte("abc界def")
+	head, prefix := first.completeRunes(text[:5])
+	tail := head.adjacent(1, 800, int64(len(text)))
+	if string(prefix) != "abc" || string(text[tail.offset:]) != "界def" {
+		t.Fatalf("split a UTF-8 character between windows at offset %d", tail.offset)
+	}
+}
+
+func TestTUICommandCase(t *testing.T) {
+	for _, letter := range []func(rune) rune{unicode.ToLower, unicode.ToUpper} {
+		state := newTUIState(nil, "test", 96, 20, false)
+		state.rootNodes = buildTUINodesFromResources([]Resource{{Name: "one", Kind: "kv"}, {Name: "two", Kind: "kv"}}, "")
+		rebuildFlatList(state)
+		typeRune := func(r rune) { dispatchKeyEvent(state, TUIKey{Type: KeyRune, Rune: r}, nil) }
+		for i, r := range "jkjg" {
+			typeRune(letter(r))
+			if want := []int{1, 0, 1, 0}[i]; state.cursorIndex != want {
+				t.Fatalf("key %c selected row %d, expected %d", letter(r), state.cursorIndex, want)
+			}
+		}
+		typeRune(letter('f'))
+		if !state.showFilterPicker {
+			t.Fatalf("key %c did not open filters", letter('f'))
+		}
+		typeRune(letter('q'))
+		typeRune(letter('p'))
+		if state.showFilterPicker || state.previewPane {
+			t.Fatalf("expected %c to close filters and %c to close the preview", letter('q'), letter('p'))
+		}
+		typeRune(letter('u'))
+		for _, r := range "s3://Bucket/QQ.txt" {
+			typeRune(r)
+		}
+		if state.urlPromptText != "s3://Bucket/QQ.txt" {
+			t.Fatalf("path case changed to %q", state.urlPromptText)
+		}
+		dispatchKeyEvent(state, TUIKey{Type: KeyEscape}, nil)
+		typeRune('/')
+		for _, r := range "Qq" {
+			typeRune(r)
+		}
+		if state.searchQuery != "Qq" {
+			t.Fatalf("search case changed to %q", state.searchQuery)
+		}
+		dispatchKeyEvent(state, TUIKey{Type: KeyEscape}, nil)
+		typeRune(letter('q'))
+		if state.running {
+			t.Fatalf("key %c did not quit", letter('q'))
+		}
 	}
 }
 

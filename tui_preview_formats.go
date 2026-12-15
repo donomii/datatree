@@ -567,6 +567,10 @@ func formatDirectoryPreview(name string, resources []Resource) string {
 		return sb.String()
 	} else {
 		for _, r := range resources {
+			if r.Kind == "error" {
+				sb.WriteString("[ERR] " + strings.ReplaceAll(messageText(r.Name), "\n", "\n[ERR] ") + "\n")
+				continue
+			}
 			badge, badgeColor := getKindBadge(r.Kind)
 			displayName := r.Name
 			if r.Kind == "directory" {

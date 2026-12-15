@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -55,6 +56,8 @@ func findNodeByID(nodes []*TUINode, id string) *TUINode {
 	return nil
 }
 
+var errTUIInterrupted = errors.New("terminal interrupted")
+
 func RunTUI(store *Store, target tuiStartPath) error {
 	origLogOut := log.Writer()
 	log.SetOutput(io.Discard)
@@ -83,17 +86,22 @@ func RunTUI(store *Store, target tuiStartPath) error {
 	state := newTUIState(store, "Locations", w, h, term.sixel)
 	state.pathRoot = target.root
 	eventChan := make(chan TUIEvent, 128)
+	interrupt := make(chan struct{})
 
 	// Spawning background key reader
 	go func() {
 		buf := make([]byte, 64)
-		for state.running {
+		for {
 			n, readErr := os.Stdin.Read(buf)
 			if readErr != nil {
 				break
 			} else if n > 0 {
 				keys := parseTerminalInput(buf[:n])
 				for _, k := range keys {
+					if k.Type == KeyCtrlC {
+						close(interrupt)
+						return
+					}
 					eventChan <- TUIEvent{Type: "key", Key: k}
 				}
 			} else {
@@ -118,6 +126,8 @@ func RunTUI(store *Store, target tuiStartPath) error {
 
 	for state.running {
 		select {
+		case <-interrupt:
+			return errTUIInterrupted
 		case ev := <-eventChan:
 			handleTUIEvent(state, ev, eventChan)
 			// Coalesce bursts of queued events so rapid navigation never lags or jams
@@ -147,9 +157,13 @@ func RunTUI(store *Store, target tuiStartPath) error {
 			}
 			curW, curH, err := getTerminalSize(int(os.Stderr.Fd()))
 			if err == nil && (curW != state.termWidth || curH != state.termHeight) {
+				wasVisible := splitPreview(state, state.termWidth)
 				state.termWidth = curW
 				state.termHeight = curH
 				ensureCursorVisible(state)
+				if !wasVisible && splitPreview(state, curW) {
+					triggerPreviewLoad(state, eventChan)
+				}
 				needRender = true
 			} else {
 				// same size
@@ -207,7 +221,11 @@ func handleTUIEvent(state *TUIState, ev TUIEvent, eventChan chan<- TUIEvent) {
 		}
 		state.statusMessage = fmt.Sprintf("Loaded %d root resources", len(state.rootNodes))
 		if ev.Error != "" {
-			state.statusMessage = ev.Error
+			if node := findNodeByID(state.rootNodes, ev.NodeID); node != nil && node.Kind == "error" {
+				state.statusMessage = "Could not open path"
+			} else {
+				state.statusMessage = ev.Error
+			}
 		}
 		state.statusTime = time.Now()
 		rebuildFlatList(state)
@@ -216,6 +234,7 @@ func handleTUIEvent(state *TUIState, ev TUIEvent, eventChan chan<- TUIEvent) {
 		node := findNodeByID(state.rootNodes, ev.NodeID)
 		if node != nil {
 			node.Loading = false
+			node.Error = ""
 			node.Children = buildTUIChildren(node, ev.Resources)
 			node.ViewDriver = ev.ViewDriver
 			state.statusMessage = fmt.Sprintf("Expanded %s (%d items)", node.Name, len(node.Children))
@@ -230,7 +249,11 @@ func handleTUIEvent(state *TUIState, ev TUIEvent, eventChan chan<- TUIEvent) {
 		if node != nil {
 			node.Loading = false
 			node.Error = ev.Error
-			state.statusMessage = fmt.Sprintf("Failed to expand %s: %s", node.Name, ev.Error)
+			node.Expanded = false
+			if getSelectedNode(state) == node {
+				triggerPreviewLoad(state, eventChan)
+			}
+			state.statusMessage = "Failed to expand " + node.Name
 			state.statusTime = time.Now()
 		} else {
 			state.statusMessage = ev.Error
@@ -242,12 +265,17 @@ func handleTUIEvent(state *TUIState, ev TUIEvent, eventChan chan<- TUIEvent) {
 			state.previewLoading = false
 			state.previewKind = ev.PreviewKind
 			state.previewContent = ev.PreviewText
+			state.previewWindow = ev.Window
 			if ev.PreviewKind == "sixel" {
 				state.previewLines = nil
 			} else {
 				state.previewLines = strings.Split(ev.PreviewText, "\n")
 			}
 			state.previewScroll = 0
+			if ev.Window.atEnd && splitPreview(state, state.termWidth) {
+				cols := state.termWidth - treeColumns(state, state.termWidth) - 1
+				state.previewScroll = max(0, len(previewRows(state, cols))-bodyRows(state, state.termWidth))
+			}
 		} else {
 			// stale preview request, ignore
 		}
@@ -362,7 +390,10 @@ func runTUIMain(args []string) {
 	}
 
 	tuiErr := RunTUI(store, target)
-	if tuiErr != nil {
+	if tuiErr == errTUIInterrupted {
+		// The terminal is restored. Waiting for a busy driver here can block indefinitely.
+		os.Exit(130)
+	} else if tuiErr != nil {
 		log.Fatalf("TUI exited with error: %v", tuiErr)
 	} else {
 		// clean exit

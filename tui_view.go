@@ -154,6 +154,16 @@ func buildTreePrefix(flatList []*TUINode, idx int) string {
 }
 
 func renderTreeRow(node *TUINode, prefix string, isSelected bool, treeWidth int, maxSize int64) string {
+	if nodeMessage(node) != "" {
+		color := ansiFgBrightRed
+		if isSelected {
+			color = ansiBgDarkCyan + ansiFgBrightWhite + ansiBold
+		}
+		if visibleWidth(prefix)+5 > treeWidth {
+			prefix = ""
+		}
+		return color + padVisible(prefix+"Error", treeWidth) + ansiReset
+	}
 	expIcon := "• "
 	if node.Loading {
 		expIcon = "⠋ "

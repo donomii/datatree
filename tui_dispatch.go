@@ -1,15 +1,21 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"datahumper/drivers_go/driverlib"
 	urldriver "datahumper/drivers_go/url_driver"
 )
 
 func parseTerminalInput(buf []byte) []TUIKey {
+	if bytes.IndexByte(buf, 0x03) >= 0 {
+		return []TUIKey{{Type: KeyCtrlC}}
+	}
 	keys := make([]TUIKey, 0, 4)
 	i := 0
 	for i < len(buf) {
@@ -83,8 +89,6 @@ func parseTerminalInput(buf []byte) []TUIKey {
 				keys = append(keys, TUIKey{Type: KeyTab})
 			case 0x7f, 0x08:
 				keys = append(keys, TUIKey{Type: KeyBackspace})
-			case 0x03:
-				keys = append(keys, TUIKey{Type: KeyCtrlC})
 			case 0x04:
 				keys = append(keys, TUIKey{Type: KeyCtrlD})
 			case 0x06:
@@ -126,7 +130,7 @@ func dispatchKeyEvent(state *TUIState, key TUIKey, eventChan chan<- TUIEvent) {
 }
 
 func handleHelpKey(state *TUIState, key TUIKey) {
-	if key.Type == KeyEscape || key.Type == KeyEnter || key.Type == KeyF1 || key.Type == KeySpace || (key.Type == KeyRune && (key.Rune == 'q' || key.Rune == '?')) {
+	if key.Type == KeyEscape || key.Type == KeyEnter || key.Type == KeyF1 || key.Type == KeySpace || (key.Type == KeyRune && (unicode.ToLower(key.Rune) == 'q' || key.Rune == '?')) {
 		state.showHelp = false
 	} else {
 		// ignore other keys while in help
@@ -148,6 +152,7 @@ func handleFilterPickerKey(state *TUIState, key TUIKey, eventChan chan<- TUIEven
 			// at bottom
 		}
 	case KeyRune:
+		key.Rune = unicode.ToLower(key.Rune)
 		if key.Rune == 'k' && state.filterCursor > 0 {
 			state.filterCursor--
 		} else if key.Rune == 'j' && state.filterCursor+1 < len(state.filterChoices) {
@@ -271,15 +276,17 @@ func handlePreviewFocusedKey(state *TUIState, key TUIKey, eventChan chan<- TUIEv
 	case KeyF1:
 		state.showHelp = true
 	case KeyRune:
-		switch key.Rune {
+		switch unicode.ToLower(key.Rune) {
 		case 'j':
 			scrollPreview(state, 1)
 		case 'k':
 			scrollPreview(state, -1)
 		case 'g':
 			scrollPreview(state, -100000)
-		case 'G':
-			scrollPreview(state, 100000)
+		case ']':
+			scrollMessage(state, 5)
+		case '[':
+			scrollMessage(state, -5)
 		case 'h':
 			state.previewFocused = false
 			state.statusMessage = "Tree pane focused"
@@ -358,7 +365,7 @@ func handleNormalModeKey(state *TUIState, key TUIKey, eventChan chan<- TUIEvent)
 }
 
 func handleNormalRune(state *TUIState, r rune, eventChan chan<- TUIEvent) {
-	switch r {
+	switch unicode.ToLower(r) {
 	case 'j':
 		moveCursor(state, 1, eventChan)
 	case 'k':
@@ -374,8 +381,6 @@ func handleNormalRune(state *TUIState, r rune, eventChan chan<- TUIEvent) {
 		collapseCurrentOrParent(state, eventChan)
 	case 'g':
 		moveCursor(state, -100000, eventChan)
-	case 'G':
-		moveCursor(state, 100000, eventChan)
 	case 'q':
 		state.running = false
 	case '?':
@@ -404,12 +409,12 @@ func handleNormalRune(state *TUIState, r rune, eventChan chan<- TUIEvent) {
 	case 'u':
 		state.urlPromptMode = true
 		state.urlPromptText = ""
-	case 'R':
+	case 'r':
 		reloadCurrentNode(state, eventChan)
-	case 'J':
-		scrollPreview(state, 5)
-	case 'K':
-		scrollPreview(state, -5)
+	case ']':
+		scrollMessage(state, 5)
+	case '[':
+		scrollMessage(state, -5)
 	default:
 	}
 }
@@ -472,6 +477,15 @@ func reloadCurrentNode(state *TUIState, eventChan chan<- TUIEvent) {
 
 func handleOpenURL(state *TUIState, rawURL string, eventChan chan<- TUIEvent) {
 	if state.store == nil {
+		return
+	} else if isS3URL(rawURL) {
+		state.activeWorkers++
+		target := tuiStartPath{root: rawURL, plain: true}
+		clearSpeedsearch(state)
+		if matchTUINode(state.rootNodes, "aws", 0) != nil {
+			target.roots = copyTUITree(state.rootNodes)
+		}
+		startBackgroundTUIPath(context.Background(), state.store, target, eventChan)
 		return
 	} else {
 		// proceed in background

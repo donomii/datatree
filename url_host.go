@@ -201,6 +201,10 @@ func openURLHandler(store *Store) http.HandlerFunc {
 				http.Error(w, fmt.Sprintf("cannot decode /api/openURL request: expected JSON with url and optional driver, got error: %v", err), http.StatusBadRequest)
 				return
 			} else {
+				if isS3URL(req.URL) {
+					openS3URLResponse(store, w, req.URL)
+					return
+				}
 				parsed, urlErr := urldriver.ValidateURL(req.URL)
 				if urlErr != nil {
 					http.Error(w, urlErr.Error(), http.StatusBadRequest)

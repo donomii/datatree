@@ -178,6 +178,7 @@ func cancelPendingPreview(state *TUIState) {
 
 func schedulePreviewLoad(state *TUIState) {
 	cancelPendingPreview(state)
+	state.nextWindow = previewWindow{}
 	node := getSelectedNode(state)
 	if node == nil {
 		state.previewPending = false
@@ -185,6 +186,8 @@ func schedulePreviewLoad(state *TUIState) {
 		state.previewContent = ""
 		state.previewLines = nil
 		state.previewKind = ""
+		return
+	} else if showNodeMessage(state, node) {
 		return
 	} else {
 		state.previewNodeID = node.ID
@@ -198,6 +201,8 @@ func schedulePreviewLoad(state *TUIState) {
 
 func triggerPreviewLoad(state *TUIState, eventChan chan<- TUIEvent) {
 	cancelPendingPreview(state)
+	window := state.nextWindow
+	state.nextWindow = previewWindow{}
 	state.previewPending = false
 	node := getSelectedNode(state)
 	if node == nil {
@@ -206,10 +211,21 @@ func triggerPreviewLoad(state *TUIState, eventChan chan<- TUIEvent) {
 		state.previewLines = nil
 		state.previewKind = ""
 		return
+	} else if showNodeMessage(state, node) {
+		return
+	} else if !splitPreview(state, state.termWidth) {
+		state.previewLoading = false
+		state.previewKind = ""
+		state.previewContent = ""
+		state.previewLines = nil
+		return
 	} else {
 		state.previewNodeID = node.ID
 		state.previewLoading = true
 		state.previewReqID++
+		if window.length == 0 {
+			window.length = previewPageBytes(state)
+		}
 		treeWidth := state.termWidth * 55 / 100
 		cols := state.termWidth - treeWidth - 1
 		if cols < 20 {
@@ -225,7 +241,7 @@ func triggerPreviewLoad(state *TUIState, eventChan chan<- TUIEvent) {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		state.previewCancel = cancel
-		startBackgroundPreview(ctx, state.store, node, state.previewReqID, state.sixelSupported, cols, rows, eventChan)
+		startBackgroundPreview(ctx, state.store, node, state.previewReqID, state.sixelSupported, cols, rows, window, eventChan)
 	}
 }
 
@@ -234,6 +250,7 @@ func expandNodeOnly(state *TUIState, node *TUINode, eventChan chan<- TUIEvent) {
 		return
 	} else if !node.Expanded {
 		node.Expanded = true
+		node.Error = ""
 		if len(node.Children) == 0 && state.store != nil {
 			node.Loading = true
 			state.activeWorkers++
@@ -281,19 +298,22 @@ func enterOrExpandNode(state *TUIState, eventChan chan<- TUIEvent) {
 	}
 }
 
+func previewPageBytes(state *TUIState) int64 {
+	cols := state.termWidth - treeColumns(state, state.termWidth) - 1
+	rows := bodyRows(state, state.termWidth)
+	return int64(max(4, min(maxPreviewTextBytes, cols*rows)))
+}
+
 func scrollPreview(state *TUIState, delta int) {
-	lineCount := len(state.previewLines)
-	if lineCount == 0 && state.previewContent != "" {
-		state.previewLines = strings.Split(state.previewContent, "\n")
-		lineCount = len(state.previewLines)
-	} else {
-		// use cached previewLines
+	width := max(1, state.termWidth)
+	visibleRows := bodyRows(state, width)
+	columns := width - treeColumns(state, width) - 1
+	if columns < 1 {
+		columns = width
 	}
-	visibleRows := state.termHeight - 4
-	if visibleRows < 1 {
-		visibleRows = 1
-	} else {
-		// valid visible rows
+	lineCount := len(previewRows(state, columns))
+	if errorBelowTree(state, width) {
+		visibleRows = max(1, visibleRows-1)
 	}
 	maxScroll := lineCount - visibleRows
 	if maxScroll < 0 {
@@ -302,6 +322,19 @@ func scrollPreview(state *TUIState, delta int) {
 		// valid maxScroll
 	}
 	next := state.previewScroll + delta
+	if state.previewKind == "range" && !state.previewLoading && (next < 0 || next > maxScroll) {
+		node := getSelectedNode(state)
+		if node != nil && node.ID == state.previewNodeID {
+			window := state.previewWindow
+			if page := window.adjacent(delta, previewPageBytes(state), node.Size); page.length > 0 {
+				state.nextWindow = page
+				state.previewLoading = true
+				state.previewPending = true
+				state.previewDueAt = time.Now()
+				return
+			}
+		}
+	}
 	if next < 0 {
 		next = 0
 	} else if next > maxScroll {

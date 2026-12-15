@@ -5,8 +5,7 @@ import (
 	"strings"
 )
 
-func renderBottomBar(state *TUIState, width int, startRow int) string {
-	var sb strings.Builder
+func statusRows(state *TUIState, width int) []string {
 	// Status line
 	statusText := state.statusMessage
 	if state.searchMode {
@@ -17,15 +16,22 @@ func renderBottomBar(state *TUIState, width int, startRow int) string {
 		// normal status
 	}
 
-	statusDisplay := " " + statusText
-	if visibleWidth(statusDisplay) > width {
-		statusDisplay = truncateVisible(statusDisplay, width-3) + "..."
-	} else {
-		// fits in width
+	return wrapMessage(" "+statusText, width)
+}
+
+func renderBottomBar(state *TUIState, width int, startRow int, rows []string) string {
+	var sb strings.Builder
+	if state.statusScrollText != state.statusMessage {
+		state.statusScrollText = state.statusMessage
+		state.statusScroll = 0
 	}
-	statusDisplay = padVisible(statusDisplay, width)
-	sb.WriteString(ansiMoveTo(startRow, 1))
-	sb.WriteString(ansiBgNavy + ansiFgBrightWhite + statusDisplay + ansiReset + ansiClearToEOL)
+	available := max(1, state.termHeight-startRow)
+	state.statusScroll = min(state.statusScroll, max(0, len(rows)-available))
+	for _, line := range rows[state.statusScroll:min(len(rows), state.statusScroll+available)] {
+		sb.WriteString(ansiMoveTo(startRow, 1))
+		sb.WriteString(ansiBgNavy + ansiFgBrightWhite + padMessage(line, width) + ansiReset)
+		startRow++
+	}
 
 	// Context-aware key guide line
 	guide := " ↑↓/jk:Move  Enter/→:Enter  ←/Bksp:Back  Space:Toggle  /:Search  Tab:Preview  o:Open  u:URL  b:Mark  ?:Help  q:Quit"
@@ -33,8 +39,10 @@ func renderBottomBar(state *TUIState, width int, startRow int) string {
 		guide = " Enter:Keep Tree & Exit  Esc:Cancel & Restore  ↑↓:Move  Tab/Shift-Tab:Next/Prev Match  Bksp:Edit"
 	} else if state.urlPromptMode {
 		guide = " Enter:Open URL or Path  Esc:Cancel  Bksp:Delete"
+	} else if len(rows) > available {
+		guide = fmt.Sprintf(" [ ]:Scroll message  %d-%d of %d", state.statusScroll+1, state.statusScroll+available, len(rows))
 	} else if state.previewFocused {
-		guide = " [PREVIEW] ↑↓/jk:Scroll  PgUp/PgDn:Page  g/G:Top/End  Tab/Esc/←:Back to Tree  o:Open External  q:Quit"
+		guide = " [PREVIEW] ↑↓/jk:Scroll  PgUp/PgDn:Page  Home/End:Top/Bottom  Tab/Esc/←:Back to Tree  o:Open External  q:Quit"
 	} else {
 		// normal tree guide
 	}
@@ -44,7 +52,7 @@ func renderBottomBar(state *TUIState, width int, startRow int) string {
 		// fits
 	}
 	guide = padVisible(guide, width)
-	sb.WriteString(ansiMoveTo(startRow+1, 1))
+	sb.WriteString(ansiMoveTo(startRow, 1))
 	sb.WriteString(ansiBgBrightBlack + ansiFgWhite + guide + ansiReset + ansiClearToEOL)
 	return sb.String()
 }
@@ -65,12 +73,12 @@ func renderHelpModal(width int, height int) string {
 
 	helpLines := []string{
 		"            DATATREE TERMINAL USER INTERFACE HELP              ",
-		"                                                               ",
+		"          Command letters work in either case.                 ",
 		" Navigation:                                                   ",
 		"   ↑ / k / Ctrl-P      Move cursor up                          ",
 		"   ↓ / j / Ctrl-N      Move cursor down                        ",
 		"   PageUp / PageDown   Move page up / down (10 items)          ",
-		"   Home / End / g / G  Jump to top / bottom                    ",
+		"   Home or g / End     Jump to top / bottom                    ",
 		"                                                               ",
 		" Expanding & Collapsing (Multiple ways):                       ",
 		"   Enter / → / l       Expand branch or enter first child      ",
@@ -85,13 +93,13 @@ func renderHelpModal(width int, height int) string {
 		"     ↑↓ / Tab in Search Navigate matches live while searching  ",
 		"   Tab                 Switch focus between Tree & Preview     ",
 		"   v / p               Toggle split preview pane               ",
-		"   J / K               Quick-scroll preview pane               ",
+		"   [ / ]               Scroll preview or message up / down     ",
 		"   o / x               Open selected file                     ",
 		"   Play / Stop         Audio actions under an expanded file   ",
 		"   b                   Toggle bookmark on selected item        ",
 		"   u                   Open URL (s3/k8s/http/file) or path     ",
 		"   f                   Select byte-filter driver on item       ",
-		"   R / Ctrl-R          Reload / refresh node                   ",
+		"   r / Ctrl-R          Reload / refresh node                   ",
 		"   ? / F1              Toggle this help dialog                 ",
 		"   q / Ctrl-C          Quit Datatree TUI                       ",
 		"                                                               ",
@@ -200,27 +208,21 @@ func renderPreviewLines(state *TUIState, width int, height int) []string {
 		// preview content available
 	}
 
-	rawLines := state.previewLines
-	if len(rawLines) == 0 && state.previewContent != "" {
-		rawLines = strings.Split(state.previewContent, "\n")
-	} else {
-		// use cached previewLines
-	}
-	scroll := state.previewScroll
-	if scroll >= len(rawLines) {
-		scroll = len(rawLines) - 1
-	} else if scroll < 0 {
-		scroll = 0
-	} else {
-		// valid scroll
-	}
+	rawLines := previewRows(state, width)
+	scroll := min(max(0, state.previewScroll), max(0, len(rawLines)-height))
 
 	for i := 0; i < height; i++ {
 		srcIdx := scroll + i
 		if srcIdx < len(rawLines) {
 			line := strings.ReplaceAll(rawLines[srcIdx], "\r", "")
 			line = strings.ReplaceAll(line, "\t", "    ")
-			lines[i] = padVisible(line, width)
+			if state.previewKind == "error" || state.previewKind == "range" {
+				lines[i] = padMessage(line, width)
+			} else if state.previewKind == "directory" && strings.HasPrefix(line, ansiFgBrightRed) {
+				lines[i] = line
+			} else {
+				lines[i] = padVisible(line, width)
+			}
 		} else {
 			lines[i] = strings.Repeat(" ", width)
 		}
@@ -231,30 +233,25 @@ func renderPreviewLines(state *TUIState, width int, height int) []string {
 func renderScreen(state *TUIState) string {
 	width := state.termWidth
 	height := state.termHeight
-	if width < 40 {
-		width = 40
+	if width < 1 {
+		width = 1
 	} else {
 		// valid width
 	}
-	if height < 10 {
-		height = 10
+	if height < 4 {
+		height = 4
 	} else {
 		// valid height
 	}
 
 	var sb strings.Builder
 	sb.WriteString(ansiMoveTo(1, 1))
-	sb.WriteString(renderTopHeader(state, width))
+	sb.WriteString(padVisible(renderTopHeader(state, width), width))
 
-	bodyHeight := height - 3
-	treeWidth := width
-	previewWidth := 0
-	if state.previewPane && width >= 80 {
-		treeWidth = width * 55 / 100
-		previewWidth = width - treeWidth - 1 // 1 column for divider
-	} else {
-		// full width tree
-	}
+	status := statusRows(state, width)
+	bodyHeight := max(1, height-2-len(status))
+	treeWidth := treeColumns(state, width)
+	previewWidth := max(0, width-treeWidth-1) // 1 column for divider
 
 	var maxNodeSize int64 = 1
 	for _, n := range state.flatList {
@@ -266,8 +263,13 @@ func renderScreen(state *TUIState) string {
 	}
 
 	previewLines := make([]string, bodyHeight)
+	treeHeight := bodyHeight
 	if previewWidth > 0 {
 		previewLines = renderPreviewLines(state, previewWidth, bodyHeight)
+	} else if errorBelowTree(state, width) {
+		contentsHeight := min(max(1, bodyHeight-1), len(previewRows(state, width)))
+		treeHeight = bodyHeight - contentsHeight
+		previewLines = renderPreviewLines(state, width, contentsHeight)
 	} else {
 		// no preview pane
 	}
@@ -279,14 +281,16 @@ func renderScreen(state *TUIState) string {
 		// tree focused
 	}
 
+	tree := treeRows(state, treeWidth, treeHeight, maxNodeSize)
 	for row := 0; row < bodyHeight; row++ {
 		sb.WriteString(ansiMoveTo(row+2, 1))
-		nodeIdx := state.scrollOffset + row
+		if row >= treeHeight {
+			sb.WriteString(previewLines[row-treeHeight])
+			continue
+		}
 		treeCol := ""
-		if nodeIdx < len(state.flatList) {
-			node := state.flatList[nodeIdx]
-			prefix := buildTreePrefix(state.flatList, nodeIdx)
-			treeCol = renderTreeRow(node, prefix, nodeIdx == state.cursorIndex, treeWidth, maxNodeSize)
+		if row < len(tree) {
+			treeCol = tree[row]
 		} else if row == 0 && len(state.flatList) == 0 && state.activeWorkers > 0 {
 			treeCol = padVisible(" Loading...", treeWidth)
 		} else {
@@ -295,13 +299,13 @@ func renderScreen(state *TUIState) string {
 
 		if previewWidth > 0 {
 			pLine := previewLines[row]
-			sb.WriteString(treeCol + dividerColor + "│" + ansiReset + pLine + ansiClearToEOL)
+			sb.WriteString(treeCol + dividerColor + "│" + ansiReset + pLine)
 		} else {
-			sb.WriteString(treeCol + ansiClearToEOL)
+			sb.WriteString(treeCol)
 		}
 	}
 
-	sb.WriteString(renderBottomBar(state, width, bodyHeight+2))
+	sb.WriteString(renderBottomBar(state, width, bodyHeight+2, status))
 
 	if previewWidth > 0 && state.previewKind == "sixel" && !state.previewLoading && state.previewContent != "" && !state.showHelp && !state.showFilterPicker {
 		sb.WriteString(ansiMoveTo(2, treeWidth+2))

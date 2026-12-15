@@ -63,6 +63,12 @@ type TUINode struct {
 	IsSearchSynthetic bool
 }
 
+type previewWindow struct {
+	offset int64
+	length int64
+	atEnd  bool
+}
+
 type TUIEvent struct {
 	Type        string
 	NodeID      string
@@ -71,6 +77,7 @@ type TUIEvent struct {
 	Data        []byte
 	PreviewKind string
 	PreviewText string
+	Window      previewWindow
 	Error       string
 	ReqID       int64
 	Width       int
@@ -111,6 +118,8 @@ type TUIState struct {
 	previewKind      string
 	previewLines     []string
 	previewScroll    int
+	previewWindow    previewWindow
+	nextWindow       previewWindow
 	previewReqID     int64
 	searchMode       bool
 	searchActive     bool
@@ -120,6 +129,8 @@ type TUIState struct {
 	searchMatchIdx   int
 	searchCancel     context.CancelFunc
 	statusMessage    string
+	statusScroll     int
+	statusScrollText string
 	statusTime       time.Time
 	activeWorkers    int
 	spinnerIndex     int

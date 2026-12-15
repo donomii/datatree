@@ -44,50 +44,7 @@ function parseNavigableURL(rawInput) {
           return { scheme: 'invalid', error: `Invalid file:// URL: ${error.message}` };
         }
       } else if (scheme === 's3') {
-        const rest = schemeMatch[2];
-        const querySplit = rest.split('?');
-        const mainPart = querySplit[0];
-        const query = new URLSearchParams(querySplit.slice(1).join('?'));
-        const hashSplit = mainPart.split('#')[0];
-        const slashIndex = hashSplit.indexOf('/');
-        const authority = slashIndex >= 0 ? hashSplit.slice(0, slashIndex) : hashSplit;
-        const keyPart = slashIndex >= 0 ? hashSplit.slice(slashIndex + 1) : '';
-        let profile = query.get('profile') || '';
-        let bucket = authority;
-        const atIndex = authority.indexOf('@');
-        if (atIndex >= 0) {
-          if (!profile) {
-            profile = decodeURIComponent(authority.slice(0, atIndex));
-          } else {
-            // Query parameter profile takes precedence over userinfo prefix.
-          }
-          bucket = authority.slice(atIndex + 1);
-        } else {
-          // No profile userinfo supplied in authority.
-        }
-        bucket = decodeURIComponent(bucket.trim());
-        const decodedKey = keyPart.split('/').map(seg => {
-          try {
-            return decodeURIComponent(seg);
-          } catch (_) {
-            return seg;
-          }
-        });
-        const trailingSlash = keyPart.length > 0 && keyPart.endsWith('/');
-        const segments = decodedKey.filter(seg => seg.length > 0);
-        if (!bucket) {
-          return { scheme: 'invalid', error: `Expected an S3 bucket name in "${trimmed}" (e.g. s3://bucket/path/to/file)` };
-        } else {
-          return {
-            scheme: 's3',
-            raw: trimmed,
-            profile: profile,
-            region: query.get('region') || '',
-            bucket: bucket,
-            segments: segments,
-            trailingSlash: trailingSlash
-          };
-        }
+        return { scheme: 's3', raw: trimmed };
       } else if (scheme === 'k8s') {
         const rest = schemeMatch[2].split('#')[0].split('?')[0];
         const segments = rest.split('/').map(seg => {
@@ -215,6 +172,8 @@ async function findSegmentAcrossPages(entries, seg, isLast, trailingSlash, remai
     } else {
       const nextPage = currentEntries.find(candidate => candidate.name === '[next page]' && candidate.handle && isExpandable(candidate.resource.kind));
       if (!nextPage) {
+        const failure = currentEntries.find(entry => entry.resource.kind === 'error');
+        if (failure) throw new Error(failure.name);
         return null;
       } else {
         if (status) {
@@ -238,6 +197,8 @@ async function findChildAcrossPages(entries, matcher, status, label, maxPages = 
     } else {
       const nextPage = currentEntries.find(candidate => candidate.name === '[next page]' && candidate.handle && isExpandable(candidate.resource.kind));
       if (!nextPage) {
+        const failure = currentEntries.find(entry => entry.resource.kind === 'error');
+        if (failure) throw new Error(failure.name);
         return null;
       } else {
         if (status) {
@@ -338,103 +299,54 @@ async function walkTreeSegments(startChildren, segments, trailingSlash, status, 
 }
 
 async function openS3InTree(parsed, rootEntries, status, selectedDriver) {
-  const awsEntry = rootEntries.find(e => e.name === 'aws' && e.resource.kind === 'aws');
-  if (!awsEntry) {
-    throw new Error('AWS browsing entry ("aws") is not available (verify that the aws CLI is installed and on PATH)');
-  } else {
-    status.textContent = 'Loading AWS profiles...';
-    const profiles = await ensureNodeExpanded(awsEntry);
-    const profileCandidates = profiles.filter(e => e.resource.kind === 'aws' && e.handle);
-    if (profileCandidates.length === 0) {
-      const errEntry = profiles.find(e => e.resource.kind === 'error');
-      throw new Error(errEntry ? errEntry.name : 'No AWS CLI profiles found');
-    } else {
-      let orderedProfiles = [];
-      if (parsed.profile) {
-        const chosen = profileCandidates.find(p => p.name === parsed.profile);
-        if (!chosen) {
-          throw new Error(`AWS profile "${parsed.profile}" was not found (available: ${profileCandidates.map(p => p.name).join(', ')})`);
-        } else {
-          orderedProfiles = [chosen];
-        }
-      } else {
-        const def = profileCandidates.find(p => p.name === 'default');
-        const rest = profileCandidates.filter(p => p.name !== 'default');
-        orderedProfiles = def ? [def].concat(rest) : rest;
-      }
-
-      let lastErr = null;
-      for (const profileEntry of orderedProfiles) {
-        const wasOpen = profileEntry.item.nextSibling?.className === 'tree';
-        try {
-          status.textContent = `Opening AWS profile ${profileEntry.name}...`;
-          const profileChildren = await ensureNodeExpanded(profileEntry);
-          const regionKV = profileChildren.find(c => c.resource.kind === 'kv' && c.name.startsWith('region: '));
-          const configuredRegion = regionKV ? regionKV.name.slice('region: '.length).trim() : '';
-          const regionsRoot = profileChildren.find(c => c.name === '[regions and resources]' && c.resource.kind === 'aws');
-          if (!regionsRoot) {
-            const errChild = profileChildren.find(c => c.resource.kind === 'error');
-            throw new Error(errChild ? errChild.name : `No [regions and resources] under profile ${profileEntry.name}`);
-          } else {
-            status.textContent = `Listing AWS regions for ${profileEntry.name}...`;
-            const regions = await ensureNodeExpanded(regionsRoot);
-            const regionCandidates = regions.filter(r => r.resource.kind === 'aws' && r.handle);
-            const targetRegion = parsed.region || configuredRegion || 'us-east-1';
-            const regionEntry = regionCandidates.find(r => r.name === targetRegion || r.name.startsWith(`${targetRegion} `))
-              || regionCandidates.find(r => r.name.startsWith('us-east-1 '))
-              || regionCandidates[0];
-            if (!regionEntry) {
-              const errRegion = regions.find(r => r.resource.kind === 'error');
-              throw new Error(errRegion ? errRegion.name : `No AWS regions available under profile ${profileEntry.name}`);
-            } else {
-              const regionChildren = await ensureNodeExpanded(regionEntry);
-              const catalogEntry = regionChildren.find(c => c.name === '[service catalog]' && c.resource.kind === 'aws');
-              if (!catalogEntry) {
-                throw new Error(`No [service catalog] found in region ${regionEntry.name}`);
-              } else {
-                const services = await ensureNodeExpanded(catalogEntry);
-                const s3Entry = services.find(s => s.name === 'S3 buckets' && s.resource.kind === 'aws');
-                if (!s3Entry) {
-                  throw new Error(`S3 buckets view was not found in [service catalog]`);
-                } else {
-                  status.textContent = `Looking up S3 bucket ${parsed.bucket}...`;
-                  const buckets = await ensureNodeExpanded(s3Entry);
-                  const bucketEntry = await findChildAcrossPages(
-                    buckets,
-                    b => b.name === parsed.bucket && b.resource.kind === 'aws',
-                    status,
-                    `S3 buckets (${profileEntry.name})`
-                  );
-                  if (!bucketEntry) {
-                    throw new Error(`S3 bucket "${parsed.bucket}" was not found under profile "${profileEntry.name}"`);
-                  } else if (parsed.segments.length === 0) {
-                    const driverOverride = selectedDriver && selectedDriver !== 'auto_driver' ? selectedDriver : null;
-                    await ensureNodeExpanded(bucketEntry, driverOverride);
-                    highlightTargetRow(bucketEntry);
-                    status.textContent = `Opened ${parsed.raw}`;
-                    return;
-                  } else {
-                    const bucketChildren = await ensureNodeExpanded(bucketEntry);
-                    await walkTreeSegments(bucketChildren, parsed.segments, parsed.trailingSlash, status, `s3://${parsed.bucket}`, selectedDriver);
-                    status.textContent = `Opened ${parsed.raw}`;
-                    return;
-                  }
-                }
-              }
-            }
-          }
-        } catch (err) {
-          lastErr = err;
-          if (!wasOpen && profileEntry.item.nextSibling?.className === 'tree') {
-            collapseBranch(profileEntry.item);
-          } else {
-            // Preserve profile if it had already been opened before navigation.
-          }
-        }
-      }
-      throw lastErr || new Error(`Could not locate ${parsed.raw}`);
-    }
+  status.textContent = 'Opening ' + parsed.raw + '...';
+  const response = await fetch('/api/openURL', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({url: parsed.raw})
+  });
+  if (!response.ok) {
+    throw new Error(await response.text());
   }
+  const {resource, path, remaining = []} = await response.json();
+  let target;
+  try {
+    let entries = rootEntries;
+    for (const [index, name] of path.entries()) {
+      const child = await findChildAcrossPages(entries, entry => entry.handle &&
+        (entry.name === name || (index === 3 && entry.name.startsWith(name + ' ('))), status, name);
+      if (!child) throw new Error(`Could not find ${name} under ${target?.name || 'Locations'}`);
+      target = child;
+      if (index < path.length - 1) {
+        entries = await ensureNodeExpanded(target);
+      }
+    }
+  } catch (error) {
+    // A scoped profile may read the target without permission to enumerate a parent.
+    target = rootEntries.find(entry => entry.name === resource.name && entry.handle);
+  }
+  if (!target) {
+    const container = document.createElement('div');
+    [target] = renderDirectory(container, [resource], []);
+    document.getElementById('tree').append(...container.childNodes);
+    rootEntries.push(target);
+  }
+  const override = remaining.length === 0 && resource.kind !== 'aws' && selectedDriver && selectedDriver !== 'auto_driver' ? selectedDriver : null;
+  if (!override && remaining.length === 0 && resource.kind !== 'aws') {
+    highlightTargetRow(target);
+    status.textContent = `Selected ${parsed.raw} (${resource.size} bytes). Expand the file to read it.`;
+    return;
+  }
+  const children = await ensureNodeExpanded(target, override);
+  if (children.length === 1 && children[0].resource.kind === 'error') {
+    throw new Error(children[0].name);
+  }
+  if (remaining.length > 0) {
+    await walkTreeSegments(children, remaining, false, status, resource.name, selectedDriver);
+  } else {
+    highlightTargetRow(target);
+  }
+  status.textContent = 'Opened ' + parsed.raw;
 }
 
 async function openFileInTree(parsed, rootEntries, status, selectedDriver) {

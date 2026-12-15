@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
+	awsdriver "datahumper/drivers_go/aws_driver"
 	"datahumper/drivers_go/driverlib"
 	systemprofilerdriver "datahumper/drivers_go/system_profiler_driver"
 	urldriver "datahumper/drivers_go/url_driver"
@@ -110,6 +112,21 @@ func Run() {
 
 	enc := json.NewEncoder(os.Stdout)
 	dec := json.NewDecoder(os.Stdin)
+
+	if len(os.Args) == 2 && strings.HasPrefix(strings.ToLower(os.Args[1]), "s3://") {
+		target, err := awsdriver.S3URLResource(os.Args[1])
+		if err != nil {
+			driverlib.EmitError(enc, err.Error())
+			return
+		}
+		if err := enc.Encode(driverlib.ResourcesMsg{Resources: []driverlib.Resource{target}}); err != nil {
+			return
+		}
+		driverlib.ServeChildrenWithReader(enc, dec, map[string][]byte{target.Key: nil}, func(_ string, _ []byte, offset, length int64) ([]byte, error) {
+			return awsdriver.ReadS3URL(target.Name, offset, length)
+		})
+		return
+	}
 
 	var rootDir string
 	var rootURL string

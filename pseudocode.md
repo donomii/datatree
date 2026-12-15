@@ -558,6 +558,15 @@ POST /api/github/action:
 Content browsing extension:
 
 ```
+S3 URL:
+    honor an explicit profile or try the preferred configured profile followed by the other configured profiles
+    use each profile's region unless the URL specifies one
+    inspect the exact object or prefix directly and keep the working profile and region
+    retain the full tree and expand the AWS profile, region, service catalog, S3 buckets, bucket and parent prefixes
+    preserve sibling rows, follow listing pages as needed and select the destination within that tree
+    report the individual errors when no profile succeeds
+    select the file with its size and defer whole-file reads until the user opens it
+
 S3 bucket or prefix:
     validate profile, region, bucket, opaque prefix and optional page token
     list objects and common prefixes using delimiter slash
@@ -566,7 +575,8 @@ S3 bucket or prefix:
     expose returned continuation as next-page child and preserve bucket actions
 
 S3 object:
-    allow only exact remote-object to stdout copy
+    request only the inclusive byte interval needed for a range and verify the returned length
+    read the whole object only for an explicit full request
     read actual file bytes independently of the CLI metadata limit
     resolve provider descriptors internally and serve file bytes directly to downstream filters
     serve bytes through existing range protocol for nested drivers and download
@@ -871,6 +881,7 @@ event loop:
     loop until running is false:
         wait for event from event queue or periodic animation ticker
         on key event:
+            accept command letters in either case and preserve text entered in search and location prompts
             dispatch key (navigation, expansion, preview, search, bookmark, viewer, quit)
             render screen
         on node_loaded / node_failed event:
@@ -905,7 +916,19 @@ rebuild flat list:
         cursor_index = 0
         selected_id = flat[0].id
 
+on Ctrl-C in any mode:
+    restore the terminal and exit with status 130 without printing a path or waiting for background work
+
 preview formatting:
+    for S3, request at most one screen of bytes bounded by the file size when the preview is visible
+    request adjacent ranges on scrolling and the first or last range on Home or End
+    preserve character boundaries and wrap the retrieved text to the available columns
+    keep the error title to one tree row and display the original message only in the contents area
+    when the side preview is unavailable, place the selected error contents below the tree
+    wrap the contents and status to their available display columns
+    preserve newlines, keep character clusters intact, and split long paths where necessary
+    count visual rows for navigation and reflow from the original message after a resize
+    if a status message exceeds the screen, use the bracket keys to read the remaining lines
     if data is plausibly text (valid UTF-8 and printable chars >= 85%):
         if kind is JSON:
             format with 2-space indentation

@@ -50,6 +50,7 @@ let targets = [];
 let page = 0;
 let revision = 0;
 const pageSize = 3;
+const driverError = Symbol("driver error");
 
 function isBranch(value) {
     return typeof value === "object" && value !== null;
@@ -62,7 +63,7 @@ async function liveResources(endpoint, body) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
     });
-    if (!response.ok) throw new Error(`Datatree could not open the resource (${response.status}): ${(await response.text()).slice(0, 300)}`);
+    if (!response.ok) throw new Error(`Datatree could not open the resource (${response.status}): ${await response.text()}`);
     const { resources } = await response.json();
     if (resources === null) return Object.create(null);
     if (!Array.isArray(resources)) throw new Error("Datatree returned an invalid resource list.");
@@ -73,6 +74,10 @@ async function liveResources(endpoint, body) {
         } else if (!row.kind.includes("-action-")) {
             let name = row.name;
             for (let suffix = 2; Object.hasOwn(result, name); suffix++) name = `${row.name} (${suffix})`;
+            if (row.kind === "error") {
+                result[name] = driverError;
+                continue;
+            }
             result[name] = row.handle && liveKinds.has(row.kind)
                 ? new LiveBranch(row)
                 : `${row.kind}, ${row.size < 0 ? "size unknown" : `${row.size} bytes`}`;
@@ -157,6 +162,10 @@ function branchLine(x, z) {
 
 async function open(name, value) {
     const request = ++revision;
+    if (value === driverError) {
+        renderTree(name);
+        return;
+    }
     try {
         if (value instanceof ArchiveEntry || value instanceof LiveBranch) {
             renderTree(`Opening ${name}…`);
@@ -246,12 +255,12 @@ function renderTree(status = "") {
         const action = () => open(name, value);
         branchLine(x, z);
         const branch = value instanceof ArchiveEntry ? value.kind === "zip" || value.kind === "json" : isBranch(value);
-        plaque(x, -0.17, z, 1.17, name.slice(0, 90), branch ? "OPEN BRANCH" : "READ VALUE",
+        plaque(x, -0.17, z, 1.17, value === driverError ? "Error" : name.slice(0, 90), branch ? "OPEN BRANCH" : "READ VALUE",
             branch ? "#455d52" : "#625141", action);
-        button(name, action);
+        button(value === driverError ? "Error" : name, action);
     });
     if (status) {
-        plaque(0, -0.76, 0.2, 1.87, "Datatree", status.slice(0, 100), "#53466a");
+        plaque(0, -0.76, 0.2, 1.87, "Datatree", status.length > 100 ? "MESSAGE BELOW" : status, "#53466a");
     } else if (selected) {
         plaque(0, -0.76, 0.2, 1.87, selected.name.slice(0, 90), String(selected.value).slice(0, 160), "#53466a");
     }
@@ -277,6 +286,10 @@ function snapshotTree(text) {
                 !Number.isSafeInteger(row.size)) throw new Error("Invalid resource or more than 5,000 Datatree resources.");
             let name = row.name;
             for (let suffix = 2; Object.hasOwn(result, name); suffix++) name = `${row.name} (${suffix})`;
+            if (row.kind === "error") {
+                result[name] = driverError;
+                continue;
+            }
             result[name] = row.children === undefined
                 ? `${row.kind}, ${row.size < 0 ? "size unknown" : `${row.size} bytes`}`
                 : branch(row.children, depth + 1);

@@ -163,6 +163,46 @@ func checkTUIIntegration(_ *Store, fixtureDir string) error {
 		// screen rendering verified
 	}
 
+	return checkTUIErrorMessage(tuiStore)
+}
+
+func checkTUIErrorMessage(store *Store) error {
+	resources, err := loadFixtureDriver(store, "zip_driver", []byte("invalid archive"))
+	if err != nil {
+		return fmt.Errorf("loading invalid ZIP for terminal error check: %w", err)
+	}
+	state := newTUIState(store, "ZIP", 90, 24, false)
+	state.rootNodes = buildTUINodesFromResources(resources, "")
+	node, _ := missingTUIPath(nil, state.rootNodes, fmt.Errorf("missing ZIP entry"))
+	if node == nil || !strings.Contains(node.Name, "cannot browse ZIP") {
+		return fmt.Errorf("expected the ZIP driver error, got %v", resources)
+	}
+	handleTUIEvent(state, TUIEvent{Type: "root_loaded", PathNodes: state.rootNodes, NodeID: node.ID}, nil)
+	if state.previewKind != "error" || state.previewContent != node.Name {
+		return fmt.Errorf("expected driver error %q, got %q", node.Name, state.previewContent)
+	}
+	for _, width := range []int{32, 80, 132} {
+		state.termWidth = width
+		screen := renderScreen(state)
+		treeWidth := treeColumns(state, width)
+		title := renderTreeRow(node, "", true, treeWidth, 1)
+		if !strings.Contains(title, "Error") || strings.Contains(title, "ZIP") || !strings.Contains(screen, title) {
+			return fmt.Errorf("expected a single Error title at width %d, got %q", width, title)
+		}
+		columns := width
+		if splitPreview(state, width) {
+			columns = width - treeWidth - 1
+		}
+		rows := previewRows(state, columns)
+		if strings.Join(rows, "") != node.Name {
+			return fmt.Errorf("ZIP error changed at width %d: expected %q, got %q", width, node.Name, rows)
+		}
+		for _, row := range rows {
+			if !strings.Contains(screen, row) {
+				return fmt.Errorf("missing ZIP error line %q at width %d: %q", row, width, screen)
+			}
+		}
+	}
 	return nil
 }
 
@@ -182,7 +222,7 @@ func checkTUICursorPath(fixtureDir string, archive *TUINode) error {
 	}
 	store := NewStore()
 	defer store.stopDrivers()
-	resources, err := loadTUIPathRoot(store, start.root)
+	resources, err := loadTUIPathRoot(store, &start)
 	if err != nil {
 		return err
 	}
