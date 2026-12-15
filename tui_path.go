@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	awsdriver "datahumper/drivers_go/aws_driver"
 	"datahumper/drivers_go/driverlib"
 	urldriver "datahumper/drivers_go/url_driver"
 )
@@ -27,6 +26,7 @@ type tuiStartPath struct {
 	root  string
 	steps []tuiPathStep
 	plain bool
+	roots []*TUINode
 }
 
 func cursorTUIPath(state *TUIState) string {
@@ -173,23 +173,13 @@ func loadTUIPathRoot(store *Store, target *tuiStartPath) ([]Resource, error) {
 	root := target.root
 	switch {
 	case isS3URL(root):
-		if !target.plain {
-			resource, err := awsdriver.S3URLResource(root)
-			if err != nil {
-				return nil, err
-			}
-			return []Resource{store.s3ResourceHandle(resource)}, nil
+		store.mu.RLock()
+		resources := store.rootResources
+		store.mu.RUnlock()
+		if resources != nil {
+			return resources, nil
 		}
-		resource, remaining, err := store.openS3Resource(root)
-		if err != nil {
-			return nil, err
-		}
-		target.root = resource.Name
-		target.steps = []tuiPathStep{{name: resource.Name}}
-		for _, name := range remaining {
-			target.steps = append(target.steps, tuiPathStep{name: name})
-		}
-		return []Resource{resource}, nil
+		return store.loadRootDriver()
 	case urldriver.IsHTTPURL(root):
 		parsed, err := urldriver.ValidateURL(root)
 		if err != nil {
@@ -250,6 +240,9 @@ func missingTUIPath(parent *TUINode, children []*TUINode, missing error) (*TUINo
 }
 
 func walkTUIPath(ctx context.Context, store *Store, roots []*TUINode, target tuiStartPath) (*TUINode, error) {
+	if isS3URL(target.root) {
+		return walkTUIS3Path(ctx, store, roots, target)
+	}
 	steps := target.steps
 	siblings := roots
 	var last *TUINode
@@ -286,16 +279,98 @@ func walkTUIPath(ctx context.Context, store *Store, roots []*TUINode, target tui
 			}
 		}
 	}
-	if target.plain && isS3URL(target.root) && last != nil && last.Kind == "aws" {
-		children, err := expandTUIPathNode(ctx, store, last, "")
+	return last, nil
+}
+
+func copyTUITree(nodes []*TUINode) []*TUINode {
+	copies := make([]*TUINode, len(nodes))
+	for i, node := range nodes {
+		snapshot := *node
+		snapshot.Children = copyTUITree(node.Children)
+		copies[i] = &snapshot
+	}
+	return copies
+}
+
+func walkTUIS3Path(ctx context.Context, store *Store, roots []*TUINode, target tuiStartPath) (*TUINode, error) {
+	aws := matchTUINode(roots, "aws", 0)
+	if aws == nil {
+		return nil, fmt.Errorf("AWS browsing is unavailable for %q", target.root)
+	}
+	resource, remaining, err := store.openS3Resource(target.root)
+	if err != nil {
+		failure := buildTUIChildren(aws, []Resource{{Name: err.Error(), Kind: "error"}})[0]
+		failure.ID = aws.ID + "_s3_error"
+		aws.Children = append(aws.Children, failure)
+		aws.Expanded = true
+		return failure, err
+	}
+	path, err := s3TreePath(resource.Name)
+	if err != nil {
+		return aws, err
+	}
+	node := aws
+	for i, name := range path[1:] {
+		child, err := findTUIS3Child(ctx, store, node, name, i == 2)
 		if err != nil {
-			return last, err
+			if ctx.Err() != nil {
+				return node, ctx.Err()
+			}
+			// A scoped profile may read the target without permission to enumerate a parent.
+			child = buildTUIChildren(node, []Resource{resource})[0]
+			node.Children = append(node.Children, child)
+			node.Expanded = true
+			node = child
+			break
+		}
+		node = child
+	}
+	steps := []tuiPathStep{{name: node.Name}}
+	for _, name := range remaining {
+		steps = append(steps, tuiPathStep{name: name})
+	}
+	if !target.plain && len(target.steps) > 0 {
+		steps[0].driver = target.steps[0].driver
+		steps = append(steps, target.steps[1:]...)
+	}
+	if len(steps) > 1 {
+		return walkTUIPath(ctx, store, []*TUINode{node}, tuiStartPath{steps: steps, plain: target.plain})
+	}
+	if node.Kind == "aws" {
+		children, err := expandTUIPathNode(ctx, store, node, "")
+		if err != nil {
+			return node, err
 		}
 		if len(children) == 1 && children[0].Kind == "error" {
 			return children[0], fmt.Errorf("cannot open %s: %s", target.root, children[0].Name)
 		}
 	}
-	return last, nil
+	return node, nil
+}
+
+func findTUIS3Child(ctx context.Context, store *Store, parent *TUINode, name string, region bool) (*TUINode, error) {
+	for page := 0; page < 200; page++ {
+		children := parent.Children
+		if len(children) == 0 || (len(children) == 1 && children[0].Kind == "error") {
+			var err error
+			children, err = expandTUIPathNode(ctx, store, parent, "")
+			if err != nil {
+				return nil, err
+			}
+		}
+		parent.Expanded = true
+		for _, child := range children {
+			if child.Name == name || (region && strings.HasPrefix(child.Name, name+" (")) {
+				return child, nil
+			}
+		}
+		next := matchTUINode(children, "[next page]", 0)
+		if next == nil {
+			break
+		}
+		parent = next
+	}
+	return nil, fmt.Errorf("could not list %q under %q", name, parent.Name)
 }
 
 func matchTUIPathStep(nodes []*TUINode, steps []tuiPathStep, plain bool) (*TUINode, int) {

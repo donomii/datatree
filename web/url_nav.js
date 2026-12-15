@@ -308,8 +308,23 @@ async function openS3InTree(parsed, rootEntries, status, selectedDriver) {
   if (!response.ok) {
     throw new Error(await response.text());
   }
-  const {resource, remaining = []} = await response.json();
-  let target = rootEntries.find(entry => entry.name === resource.name && entry.handle);
+  const {resource, path, remaining = []} = await response.json();
+  let target;
+  try {
+    let entries = rootEntries;
+    for (const [index, name] of path.entries()) {
+      const child = await findChildAcrossPages(entries, entry => entry.handle &&
+        (entry.name === name || (index === 3 && entry.name.startsWith(name + ' ('))), status, name);
+      if (!child) throw new Error(`Could not find ${name} under ${target?.name || 'Locations'}`);
+      target = child;
+      if (index < path.length - 1) {
+        entries = await ensureNodeExpanded(target);
+      }
+    }
+  } catch (error) {
+    // A scoped profile may read the target without permission to enumerate a parent.
+    target = rootEntries.find(entry => entry.name === resource.name && entry.handle);
+  }
   if (!target) {
     const container = document.createElement('div');
     [target] = renderDirectory(container, [resource], []);

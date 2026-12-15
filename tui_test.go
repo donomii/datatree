@@ -143,6 +143,22 @@ func TestTUIAudioActionNodes(t *testing.T) {
 	}
 }
 
+func TestS3TreePath(t *testing.T) {
+	const root = "s3://reports/"
+	const query = "?profile=Reader&region=us-west-2"
+	for _, test := range []struct{ key, path string }{
+		{"", ""},
+		{"runs/Latest%20Run/", "|runs/|Latest Run/"},
+		{"runs/Latest%20Run/list%23one.tsv", "|runs/|Latest Run/|list#one.tsv"},
+	} {
+		path, err := s3TreePath(root + test.key + query)
+		want := "aws|Reader|[regions and resources]|us-west-2|[service catalog]|S3 buckets|reports" + test.path
+		if err != nil || strings.Join(path, "|") != want {
+			t.Fatalf("expected the full tree path %q, got %q: %v", want, path, err)
+		}
+	}
+}
+
 func TestTUIS3PreviewWindows(t *testing.T) {
 	state := newTUIState(nil, "test", 90, 23, false)
 	if size := previewPageBytes(state); size != 800 {

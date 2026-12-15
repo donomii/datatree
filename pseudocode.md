@@ -562,6 +562,8 @@ S3 URL:
     honor an explicit profile or try the preferred configured profile followed by the other configured profiles
     use each profile's region unless the URL specifies one
     inspect the exact object or prefix directly and keep the working profile and region
+    retain the full tree and expand the AWS profile, region, service catalog, S3 buckets, bucket and parent prefixes
+    preserve sibling rows, follow listing pages as needed and select the destination within that tree
     report the individual errors when no profile succeeds
     select the file with its size and defer whole-file reads until the user opens it
 

@@ -480,7 +480,12 @@ func handleOpenURL(state *TUIState, rawURL string, eventChan chan<- TUIEvent) {
 		return
 	} else if isS3URL(rawURL) {
 		state.activeWorkers++
-		startBackgroundTUIPath(context.Background(), state.store, tuiStartPath{root: rawURL, plain: true}, eventChan)
+		target := tuiStartPath{root: rawURL, plain: true}
+		clearSpeedsearch(state)
+		if matchTUINode(state.rootNodes, "aws", 0) != nil {
+			target.roots = copyTUITree(state.rootNodes)
+		}
+		startBackgroundTUIPath(context.Background(), state.store, target, eventChan)
 		return
 	} else {
 		// proceed in background

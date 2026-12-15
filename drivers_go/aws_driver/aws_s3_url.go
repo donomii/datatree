@@ -61,10 +61,6 @@ func ResolveS3URL(rawURL string) (driverlib.Resource, []string, error) {
 	if err != nil {
 		return driverlib.Resource{}, nil, err
 	}
-	if target.Key == "" {
-		resource, err := S3URLResource(rawURL)
-		return resource, nil, err
-	}
 	config, err := resolveAWSConfig()
 	if err != nil {
 		return driverlib.Resource{}, nil, err
@@ -72,6 +68,10 @@ func ResolveS3URL(rawURL string) (driverlib.Resource, []string, error) {
 	reader, err := newS3URLReader(config, target.Profile)
 	if err != nil {
 		return driverlib.Resource{}, nil, err
+	}
+	if target.Key == "" {
+		resource, _, err := reader.probe(target, "")
+		return resource, nil, err
 	}
 	key := strings.TrimSuffix(target.Key, "/")
 	var failures []error

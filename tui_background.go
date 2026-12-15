@@ -398,11 +398,6 @@ func startBackgroundTUIPath(ctx context.Context, store *Store, target tuiStartPa
 		}()
 
 		resources, err := loadTUIPathRoot(store, &target)
-		if err != nil && isS3URL(target.root) {
-			nodes := buildTUINodesFromResources([]Resource{{Name: err.Error(), Kind: "error"}}, "")
-			eventChan <- TUIEvent{Type: "root_loaded", RootTarget: target.root, PathNodes: nodes, NodeID: nodes[0].ID, Error: err.Error(), DoneWorker: true}
-			return
-		}
 		if err != nil {
 			eventChan <- TUIEvent{
 				Type:       "node_failed",
@@ -411,9 +406,15 @@ func startBackgroundTUIPath(ctx context.Context, store *Store, target tuiStartPa
 			}
 			return
 		}
-		nodes := addExplicitTUIFile(store, buildTUINodesFromResources(resources, ""), target)
+		nodes := target.roots
+		if nodes == nil {
+			nodes = addExplicitTUIFile(store, buildTUINodesFromResources(resources, ""), target)
+		}
 		selected, err := walkTUIPath(ctx, store, nodes, target)
 		result := TUIEvent{Type: "root_loaded", PathRoot: target.root, RootTarget: target.root, PathNodes: nodes, DoneWorker: true}
+		if isS3URL(target.root) {
+			result.PathRoot = store.rootDirectory
+		}
 		if selected != nil {
 			result.NodeID = selected.ID
 		}
