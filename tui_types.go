@@ -120,6 +120,8 @@ type TUIState struct {
 	searchMatchIdx   int
 	searchCancel     context.CancelFunc
 	statusMessage    string
+	statusScroll     int
+	statusScrollText string
 	statusTime       time.Time
 	activeWorkers    int
 	spinnerIndex     int

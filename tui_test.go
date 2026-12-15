@@ -10,7 +10,71 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/rivo/uniseg"
 )
+
+func TestErrorTextWrapsWithoutLosingCharacters(t *testing.T) {
+	message := "Access denied while listing s3://reports/" + strings.Repeat("報告e\u0301", 30) + "|end"
+	for _, width := range []int{9, 31, 41, 80, 143} {
+		lines := wrapMessage(message, width)
+		if strings.Join(lines, "") != message {
+			t.Fatalf("width %d changed %q to %q", width, message, lines)
+		}
+		for _, line := range lines {
+			if uniseg.StringWidth(line) > width || strings.HasPrefix(line, "\u0301") {
+				t.Fatalf("invalid line at width %d: %q", width, line)
+			}
+		}
+	}
+	lines := wrapMessage("first\r\n\nnext\tfield\x1b[2J", 40)
+	if strings.Join(lines, "\n") != "first\n\nnext    field\\x1b[2J" {
+		t.Fatalf("unexpected terminal control handling: %q", lines)
+	}
+}
+
+func TestErrorSelectionAndResize(t *testing.T) {
+	state := newTUIState(nil, "test", 100, 10, false)
+	message := "Error reading object\n" + strings.Repeat("a", 900) + "\nEND-OF-ERROR"
+	state.rootNodes = buildTUINodesFromResources([]Resource{{Name: "first", Kind: "kv"}, {Name: message, Kind: "error"}}, "")
+	rebuildFlatList(state)
+	moveCursor(state, 1, nil)
+	if state.previewLoading || state.previewPending || state.previewContent != message {
+		t.Fatalf("expected the selected error immediately, got %q", state.previewContent)
+	}
+	for _, width := range []int{100, 37, 80} {
+		state.termWidth = width
+		scrollPreview(state, -10000)
+		if screen := renderScreen(state); !strings.Contains(screen, "Error reading object") || strings.Contains(screen, "\n") {
+			t.Fatalf("missing error start or unpositioned newline at width %d: %q", width, screen)
+		}
+		scrollPreview(state, 10000)
+		if screen := renderScreen(state); !strings.Contains(screen, "END-OF-ERROR") {
+			t.Fatalf("missing final line after scrolling at width %d: %q", width, screen)
+		}
+	}
+}
+
+func TestFailedExpansionAndStatusWrap(t *testing.T) {
+	state := newTUIState(nil, "test", 42, 10, false)
+	state.rootNodes = []*TUINode{{ID: "bucket", Kind: "aws", Name: "reports", Expanded: true}}
+	rebuildFlatList(state)
+	message := strings.Repeat("long-path/", 55) + "\nAccessDenied"
+	handleTUIEvent(state, TUIEvent{Type: "node_failed", NodeID: "bucket", Error: message}, nil)
+	if state.previewContent != message || state.rootNodes[0].Expanded {
+		t.Fatalf("expected a retryable failure, got %q", state.previewContent)
+	}
+	screen := renderScreen(state)
+	if !strings.Contains(screen, "Failed to expand reports") {
+		t.Fatalf("missing task in wrapped status: %q", screen)
+	}
+	for range 4 {
+		handleNormalModeKey(state, TUIKey{Type: KeyRune, Rune: 'J'}, nil)
+	}
+	if screen = renderScreen(state); !strings.Contains(screen, "AccessDenied") {
+		t.Fatalf("missing cause in wrapped status: %q", screen)
+	}
+}
 
 func TestTUICursorPathEncoding(t *testing.T) {
 	state := newTUIState(nil, "test", 80, 24, false)

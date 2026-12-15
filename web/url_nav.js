@@ -215,6 +215,8 @@ async function findSegmentAcrossPages(entries, seg, isLast, trailingSlash, remai
     } else {
       const nextPage = currentEntries.find(candidate => candidate.name === '[next page]' && candidate.handle && isExpandable(candidate.resource.kind));
       if (!nextPage) {
+        const failure = currentEntries.find(entry => entry.resource.kind === 'error');
+        if (failure) throw new Error(failure.name);
         return null;
       } else {
         if (status) {
@@ -238,6 +240,8 @@ async function findChildAcrossPages(entries, matcher, status, label, maxPages = 
     } else {
       const nextPage = currentEntries.find(candidate => candidate.name === '[next page]' && candidate.handle && isExpandable(candidate.resource.kind));
       if (!nextPage) {
+        const failure = currentEntries.find(entry => entry.resource.kind === 'error');
+        if (failure) throw new Error(failure.name);
         return null;
       } else {
         if (status) {

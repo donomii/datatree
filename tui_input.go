@@ -186,6 +186,8 @@ func schedulePreviewLoad(state *TUIState) {
 		state.previewLines = nil
 		state.previewKind = ""
 		return
+	} else if showNodeMessage(state, node) {
+		return
 	} else {
 		state.previewNodeID = node.ID
 		state.previewReqID++
@@ -205,6 +207,8 @@ func triggerPreviewLoad(state *TUIState, eventChan chan<- TUIEvent) {
 		state.previewContent = ""
 		state.previewLines = nil
 		state.previewKind = ""
+		return
+	} else if showNodeMessage(state, node) {
 		return
 	} else {
 		state.previewNodeID = node.ID
@@ -234,6 +238,7 @@ func expandNodeOnly(state *TUIState, node *TUINode, eventChan chan<- TUIEvent) {
 		return
 	} else if !node.Expanded {
 		node.Expanded = true
+		node.Error = ""
 		if len(node.Children) == 0 && state.store != nil {
 			node.Loading = true
 			state.activeWorkers++
@@ -282,18 +287,15 @@ func enterOrExpandNode(state *TUIState, eventChan chan<- TUIEvent) {
 }
 
 func scrollPreview(state *TUIState, delta int) {
-	lineCount := len(state.previewLines)
-	if lineCount == 0 && state.previewContent != "" {
-		state.previewLines = strings.Split(state.previewContent, "\n")
-		lineCount = len(state.previewLines)
-	} else {
-		// use cached previewLines
+	width := max(1, state.termWidth)
+	visibleRows := bodyRows(state, width)
+	columns := width - treeColumns(state, width) - 1
+	if columns < 1 {
+		columns = width
 	}
-	visibleRows := state.termHeight - 4
-	if visibleRows < 1 {
-		visibleRows = 1
-	} else {
-		// valid visible rows
+	lineCount := len(previewRows(state, columns))
+	if node := getSelectedNode(state); node != nil && nodeMessage(node) != "" && !splitPreview(state, width) {
+		lineCount = len(errorTreeRows(state, state.cursorIndex, width))
 	}
 	maxScroll := lineCount - visibleRows
 	if maxScroll < 0 {

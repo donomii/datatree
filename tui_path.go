@@ -220,6 +220,15 @@ func addExplicitTUIFile(store *Store, roots []*TUINode, target tuiStartPath) []*
 	return append(roots, buildTUINodesFromResources([]Resource{{Name: step.name, Kind: kind, Size: info.Size(), Handle: handle, Readable: true}}, "")...)
 }
 
+func missingTUIPath(parent *TUINode, children []*TUINode, missing error) (*TUINode, error) {
+	for _, child := range children {
+		if child.Kind == "error" {
+			return child, fmt.Errorf("%w: %s", missing, child.Name)
+		}
+	}
+	return parent, missing
+}
+
 func walkTUIPath(ctx context.Context, store *Store, roots []*TUINode, target tuiStartPath) (*TUINode, error) {
 	steps := target.steps
 	siblings := roots
@@ -258,7 +267,7 @@ func walkTUIPath(ctx context.Context, store *Store, roots []*TUINode, target tui
 			}
 		}
 		if node == nil {
-			return last, fmt.Errorf("dt path component %q not found", step.name)
+			return missingTUIPath(last, siblings, fmt.Errorf("dt path component %q not found", step.name))
 		}
 		last = node
 		steps = steps[count:]
@@ -342,7 +351,7 @@ func openTUIS3Bucket(ctx context.Context, store *Store, roots []*TUINode, target
 	}
 	profile := matchTUINode(profiles, profileName, 0)
 	if profile == nil {
-		return root, fmt.Errorf("AWS profile %q not found", profileName)
+		return missingTUIPath(root, profiles, fmt.Errorf("AWS profile %q not found", profileName))
 	}
 	children, err := expandTUIPathNode(ctx, store, profile, "")
 	if err != nil {
@@ -370,7 +379,7 @@ func openTUIS3Bucket(ctx context.Context, store *Store, roots []*TUINode, target
 			}
 		}
 		if node == nil {
-			return last, fmt.Errorf("S3 path component %q not found", name)
+			return missingTUIPath(last, children, fmt.Errorf("S3 path component %q not found", name))
 		}
 		last = node
 		children, err = expandTUIPathNode(ctx, store, node, "")
@@ -392,5 +401,5 @@ func openTUIS3Bucket(ctx context.Context, store *Store, roots []*TUINode, target
 			return last, err
 		}
 	}
-	return last, fmt.Errorf("S3 bucket %q not found in %s/%s", target.Host, profileName, region)
+	return missingTUIPath(last, children, fmt.Errorf("S3 bucket %q not found in %s/%s", target.Host, profileName, region))
 }

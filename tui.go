@@ -216,6 +216,7 @@ func handleTUIEvent(state *TUIState, ev TUIEvent, eventChan chan<- TUIEvent) {
 		node := findNodeByID(state.rootNodes, ev.NodeID)
 		if node != nil {
 			node.Loading = false
+			node.Error = ""
 			node.Children = buildTUIChildren(node, ev.Resources)
 			node.ViewDriver = ev.ViewDriver
 			state.statusMessage = fmt.Sprintf("Expanded %s (%d items)", node.Name, len(node.Children))
@@ -230,6 +231,10 @@ func handleTUIEvent(state *TUIState, ev TUIEvent, eventChan chan<- TUIEvent) {
 		if node != nil {
 			node.Loading = false
 			node.Error = ev.Error
+			node.Expanded = false
+			if getSelectedNode(state) == node {
+				triggerPreviewLoad(state, eventChan)
+			}
 			state.statusMessage = fmt.Sprintf("Failed to expand %s: %s", node.Name, ev.Error)
 			state.statusTime = time.Now()
 		} else {

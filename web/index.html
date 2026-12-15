@@ -24,7 +24,10 @@
     .directory:hover { text-decoration: underline; }
     .meta { color: #555; font-size: 0.85rem; }
     .expander, .recursive-expander { width: 1.4rem; display: inline-flex; justify-content: center; }
-    .error { color: #9b1c1c; font-size: 0.9rem; }
+    .error, .kind-error code { color: #9b1c1c; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .error { min-width: 0; max-width: 100%; font-size: 0.9rem; }
+    .kind-error { align-items: flex-start; }
+    .kind-error > span:last-child { flex: 1 1 12rem; }
     button { padding: 0.25rem 0.5rem; font-size: 0.8rem; }
     a.download { font-size: 0.8rem; }
     #fold-current { position: fixed; right: 1rem; bottom: 1rem; z-index: 20; max-width: min(22rem, calc(100vw - 2rem)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: .65rem .9rem; border: 1px solid #aaa; border-radius: .6rem; background: #fff; color: #174b80; box-shadow: 0 2px 12px #0003; }
@@ -353,6 +356,7 @@
     }
 
     async function loadHomeDirectory() {
+      let failure;
       // Try multiple times with increasing delays to wait for root driver
       for (let attempt = 1; attempt <= 5; attempt++) {
         try {
@@ -411,8 +415,11 @@
             }
             await restoreBookmarkedPath(rendered);
             return; // Success!
+          } else {
+            failure = 'GET /api/list returned ' + response.status + ' ' + await response.text();
           }
         } catch (error) {
+          failure = error.message;
           console.log(`Attempt ${attempt} failed:`, error.message);
         }
         
@@ -421,7 +428,9 @@
       }
       
       // All attempts failed
-      document.getElementById('loader').textContent = 'Error loading directory - root driver may not be ready';
+      const loader = document.getElementById('loader');
+      loader.className = 'error';
+      loader.textContent = 'Could not load the directory. ' + failure;
     }
 
     function hasContentBytes(resource) {
@@ -465,7 +474,7 @@
         meta.textContent = ` (${r.kind}, ${sizeText})`;
         
         nameSpan.appendChild(code);
-        nameSpan.appendChild(meta);
+        if (r.kind !== 'error') nameSpan.appendChild(meta);
 
         // The expand arrow sits leftmost, directly beside the row it opens.
         // Non-expandable rows keep an empty expander so names line up.
@@ -962,7 +971,7 @@
     }
 
     function resourceName(resource) {
-      if (resource.handle) {
+      if (resource.kind === 'error' || resource.handle) {
         return resource.name;
       }
       const marker = resource.name.lastIndexOf('|');
@@ -973,6 +982,7 @@
     }
 
     function resourceHandle(resource) {
+      if (resource.kind === 'error') return '';
       if (resource.handle) {
         return resource.handle;
       }

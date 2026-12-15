@@ -906,6 +906,11 @@ rebuild flat list:
         selected_id = flat[0].id
 
 preview formatting:
+    for an error node or failed expansion, display the original message immediately without requesting bytes
+    wrap the tree entry, directory error, preview and status to their available display columns
+    preserve newlines, keep character clusters intact, and split long paths where necessary
+    count visual rows for navigation and reflow from the original message after a resize
+    if a status message exceeds the screen, use J and K to read the remaining lines
     if data is plausibly text (valid UTF-8 and printable chars >= 85%):
         if kind is JSON:
             format with 2-space indentation

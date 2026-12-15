@@ -158,7 +158,10 @@ func startBackgroundPreview(ctx context.Context, store *Store, node *TUINode, re
 			// context still active
 		}
 
-		if isTUIAudioAction(n) {
+		if message := nodeMessage(n); message != "" {
+			eventChan <- TUIEvent{Type: "preview_loaded", ReqID: rID, NodeID: n.ID, PreviewKind: "error", PreviewText: message}
+			return
+		} else if isTUIAudioAction(n) {
 			eventChan <- TUIEvent{Type: "preview_loaded", ReqID: rID, NodeID: n.ID, PreviewKind: "text", PreviewText: n.Name}
 			return
 		} else if n.Kind == "directory" || isMountStateKind(n.Kind) {
@@ -194,7 +197,7 @@ func startBackgroundPreview(ctx context.Context, store *Store, node *TUINode, re
 				Type:        "preview_loaded",
 				ReqID:       rID,
 				NodeID:      n.ID,
-				PreviewKind: "text",
+				PreviewKind: "directory",
 				PreviewText: formatDirectoryPreview(n.Name, resources),
 			}
 			return
@@ -208,7 +211,7 @@ func startBackgroundPreview(ctx context.Context, store *Store, node *TUINode, re
 				Type:        "preview_loaded",
 				ReqID:       rID,
 				NodeID:      n.ID,
-				PreviewKind: "text",
+				PreviewKind: "directory",
 				PreviewText: formatDirectoryPreview(n.Name, resources),
 			}
 			return

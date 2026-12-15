@@ -407,9 +407,9 @@ func handleNormalRune(state *TUIState, r rune, eventChan chan<- TUIEvent) {
 	case 'R':
 		reloadCurrentNode(state, eventChan)
 	case 'J':
-		scrollPreview(state, 5)
+		scrollMessage(state, 5)
 	case 'K':
-		scrollPreview(state, -5)
+		scrollMessage(state, -5)
 	default:
 	}
 }
