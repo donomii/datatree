@@ -143,6 +143,29 @@ func TestTUIAudioActionNodes(t *testing.T) {
 	}
 }
 
+func TestTUIS3PreviewWindows(t *testing.T) {
+	state := newTUIState(nil, "test", 90, 23, false)
+	if size := previewPageBytes(state); size != 800 {
+		t.Fatalf("expected 800 bytes for 40 columns and 20 rows, got %d", size)
+	}
+	const size = 12910833189
+	first := previewWindow{length: 800}
+	second := first.adjacent(1, 800, size)
+	if second.offset != 800 || second.length != 800 {
+		t.Fatalf("expected the next 800 bytes, got %+v", second)
+	}
+	last := second.adjacent(100000, 800, size)
+	if last.offset != size-800 || !last.atEnd || last.adjacent(1, 800, size).length != 0 {
+		t.Fatalf("expected End to fetch just the last 800 bytes, got %+v", last)
+	}
+	text := []byte("abc界def")
+	head, prefix := first.completeRunes(text[:5])
+	tail := head.adjacent(1, 800, int64(len(text)))
+	if string(prefix) != "abc" || string(text[tail.offset:]) != "界def" {
+		t.Fatalf("split a UTF-8 character between windows at offset %d", tail.offset)
+	}
+}
+
 func TestTUICommandCase(t *testing.T) {
 	for _, letter := range []func(rune) rune{unicode.ToLower, unicode.ToUpper} {
 		state := newTUIState(nil, "test", 96, 20, false)

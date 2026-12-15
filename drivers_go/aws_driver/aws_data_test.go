@@ -138,15 +138,49 @@ func TestS3ErrorsAreVisibleAndOutputIsBounded(t *testing.T) {
 		t.Fatalf("metadata limit must not cut off file bytes, got %q %v", data, err)
 	default:
 	}
+}
+
+func TestS3URLProfileSelection(t *testing.T) {
+	for _, test := range []struct{ active, fallback, expected string }{
+		{"", "", "default,one,two"},
+		{"two", "one", "two,one,default"},
+		{"missing", "one", "one,default,two"},
+	} {
+		t.Setenv("AWS_PROFILE", test.active)
+		t.Setenv("AWS_DEFAULT_PROFILE", test.fallback)
+		profiles := orderS3Profiles([]string{"one", "default", "two"})
+		if got := strings.Join(profiles, ","); got != test.expected {
+			t.Fatalf("expected all profiles in order %s, got %s", test.expected, got)
+		}
+	}
+	for _, raw := range []string{"s3://one@bucket/file", "s3://two@bucket/file?profile=one"} {
+		state, err := parseS3URL(raw)
+		if err != nil || state.Profile != "one" {
+			t.Fatalf("expected %q to select one, got %q: %v", raw, state.Profile, err)
+		}
+		profiles, err := s3URLProfiles(awsConfig{}, state.Profile)
+		if err != nil || len(profiles) != 1 || profiles[0] != "one" {
+			t.Fatalf("expected only the explicit profile, got %v: %v", profiles, err)
+		}
+	}
+}
+
+func TestS3RangeRequests(t *testing.T) {
+	state := mountState{Profile: "default", Region: "us-east-1", Identifier: "example-bucket", Key: "large.txt"}
+	path := filepath.Join(os.TempDir(), "datatree-s3-range-test")
 	for _, test := range []struct {
 		offset, length int64
 		expected       string
-	}{{2, 4, "2345"}, {8, -1, "89"}, {50, 4, ""}, {-1, 4, ""}, {0, 0, ""}} {
-		part, err := readAWSChild("s3-bytes:test", raw, test.offset, test.length)
-		switch {
-		case err != nil || string(part) != test.expected:
-			t.Fatalf("S3 range offset=%d length=%d: expected %q, got %q: %v", test.offset, test.length, test.expected, part, err)
-		default:
+	}{{2, 4, "2-5"}, {8, -1, "8-"}, {50, 4, "50-53"}, {-1, 4, ""}, {0, 0, ""}, {0, 800, "0-799"}} {
+		args := s3RangeArgs(state, test.offset, test.length, path)
+		if test.expected == "" {
+			if len(args) != 0 {
+				t.Fatalf("expected no S3 request at offset %d length %d, got %q", test.offset, test.length, args)
+			}
+			continue
+		}
+		if !validS3ReadInvocation(args) || args[1] != "get-object" || args[5] != "--range=bytes="+test.expected {
+			t.Fatalf("expected a bounded S3 read for bytes %s, got %q", test.expected, args)
 		}
 	}
 }

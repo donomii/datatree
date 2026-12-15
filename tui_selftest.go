@@ -222,7 +222,7 @@ func checkTUICursorPath(fixtureDir string, archive *TUINode) error {
 	}
 	store := NewStore()
 	defer store.stopDrivers()
-	resources, err := loadTUIPathRoot(store, start.root)
+	resources, err := loadTUIPathRoot(store, &start)
 	if err != nil {
 		return err
 	}

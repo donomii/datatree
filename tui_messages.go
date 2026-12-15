@@ -123,7 +123,7 @@ func treeRows(state *TUIState, width, height int, maxSize int64) []string {
 }
 
 func previewRows(state *TUIState, width int) []string {
-	if state.previewKind == "error" {
+	if state.previewKind == "error" || state.previewKind == "range" {
 		return wrapMessage(state.previewContent, width)
 	}
 	lines := state.previewLines

@@ -157,9 +157,13 @@ func RunTUI(store *Store, target tuiStartPath) error {
 			}
 			curW, curH, err := getTerminalSize(int(os.Stderr.Fd()))
 			if err == nil && (curW != state.termWidth || curH != state.termHeight) {
+				wasVisible := splitPreview(state, state.termWidth)
 				state.termWidth = curW
 				state.termHeight = curH
 				ensureCursorVisible(state)
+				if !wasVisible && splitPreview(state, curW) {
+					triggerPreviewLoad(state, eventChan)
+				}
 				needRender = true
 			} else {
 				// same size
@@ -261,12 +265,17 @@ func handleTUIEvent(state *TUIState, ev TUIEvent, eventChan chan<- TUIEvent) {
 			state.previewLoading = false
 			state.previewKind = ev.PreviewKind
 			state.previewContent = ev.PreviewText
+			state.previewWindow = ev.Window
 			if ev.PreviewKind == "sixel" {
 				state.previewLines = nil
 			} else {
 				state.previewLines = strings.Split(ev.PreviewText, "\n")
 			}
 			state.previewScroll = 0
+			if ev.Window.atEnd && splitPreview(state, state.termWidth) {
+				cols := state.termWidth - treeColumns(state, state.termWidth) - 1
+				state.previewScroll = max(0, len(previewRows(state, cols))-bodyRows(state, state.termWidth))
+			}
 		} else {
 			// stale preview request, ignore
 		}

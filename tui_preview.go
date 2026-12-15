@@ -17,6 +17,51 @@ const (
 	maxPreviewTextBytes = 256 * 1024
 )
 
+func isS3Preview(store *Store, node *TUINode) bool {
+	if store == nil {
+		return false
+	}
+	handle, ok := store.getHandle(node.Handle.Hid)
+	return isS3URL(node.Name) || (ok && strings.HasPrefix(handle.ChildName, "s3-bytes:"))
+}
+
+func (window previewWindow) adjacent(delta int, page, size int64) previewWindow {
+	end := window.offset + window.length
+	switch {
+	case delta <= -100000 && window.offset > 0:
+		return previewWindow{length: page}
+	case delta >= 100000 && end < size:
+		return previewWindow{offset: max(0, size-page), length: page, atEnd: true}
+	case delta < 0 && window.offset > 0:
+		length := min(page, window.offset)
+		return previewWindow{offset: window.offset - length, length: length, atEnd: true}
+	case delta > 0 && (size < 0 || end < size):
+		return previewWindow{offset: end, length: page}
+	default:
+		return previewWindow{}
+	}
+}
+
+func (window previewWindow) completeRunes(data []byte) (previewWindow, []byte) {
+	if window.offset > 0 {
+		for len(data) > 0 && !utf8.RuneStart(data[0]) {
+			data = data[1:]
+			window.offset++
+		}
+	}
+	if len(data) > 0 {
+		last := len(data) - 1
+		for last > 0 && !utf8.RuneStart(data[last]) {
+			last--
+		}
+		if !utf8.FullRune(data[last:]) {
+			data = data[:last]
+		}
+	}
+	window.length = int64(len(data))
+	return window, data
+}
+
 // isMountStateKind reports kinds whose handle bytes are a driver mount state, not content.
 func isMountStateKind(kind string) bool {
 	switch kind {

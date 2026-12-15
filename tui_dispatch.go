@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -476,6 +477,10 @@ func reloadCurrentNode(state *TUIState, eventChan chan<- TUIEvent) {
 
 func handleOpenURL(state *TUIState, rawURL string, eventChan chan<- TUIEvent) {
 	if state.store == nil {
+		return
+	} else if isS3URL(rawURL) {
+		state.activeWorkers++
+		startBackgroundTUIPath(context.Background(), state.store, tuiStartPath{root: rawURL, plain: true}, eventChan)
 		return
 	} else {
 		// proceed in background

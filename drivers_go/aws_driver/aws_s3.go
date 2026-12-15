@@ -3,6 +3,9 @@ package awsdriver
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -26,8 +29,15 @@ func validPageToken(token string) bool {
 
 func validateS3State(state mountState) error {
 	switch {
-	case !validProfile(state.Profile) || !validRegion(state.Region) || !validS3Bucket(state.Identifier) || state.TypeName != "" || state.Operation != "s3-buckets" || !validS3Key(state.Key) || !validPageToken(state.Token):
+	case !validS3Bucket(state.Identifier) || state.TypeName != "" || state.Operation != "s3-buckets" || !validS3Key(state.Key) || !validPageToken(state.Token):
 		return fmt.Errorf("invalid S3 browsing state: expected profile, region, bucket, key or prefix and pagination token")
+	case state.View == viewS3URL:
+		if (state.Profile != "" && !validProfile(state.Profile)) || (state.Region != "" && !validRegion(state.Region)) || state.Token != "" {
+			return fmt.Errorf("invalid direct S3 target for bucket %q: profile=%q region=%q token=%q", state.Identifier, state.Profile, state.Region, state.Token)
+		}
+		return nil
+	case !validProfile(state.Profile) || !validRegion(state.Region):
+		return fmt.Errorf("invalid S3 profile %q or region %q for bucket %q", state.Profile, state.Region, state.Identifier)
 	case state.View == viewS3Object && (state.Key == "" || state.Token != ""):
 		return fmt.Errorf("invalid S3 object state: expected a non-empty key and no pagination token")
 	default:
@@ -49,6 +59,20 @@ func s3ReadArgs(state mountState) []string {
 	return awsRemoteArgs([]string{"s3", "cp", "s3://" + state.Identifier + "/" + state.Key, "-", "--only-show-errors"}, state.Profile, state.Region)
 }
 
+func validS3RangeArg(value string) bool {
+	rangeValue, ok := strings.CutPrefix(value, "--range=bytes=")
+	start, end, separated := strings.Cut(rangeValue, "-")
+	offset, err := strconv.ParseUint(start, 10, 63)
+	if !ok || !separated || err != nil {
+		return false
+	}
+	if end == "" {
+		return true
+	}
+	last, err := strconv.ParseUint(end, 10, 63)
+	return err == nil && last >= offset
+}
+
 func validS3ReadInvocation(args []string) bool {
 	profile, region, ok := validateAWSTail(args)
 	switch {
@@ -58,6 +82,16 @@ func validS3ReadInvocation(args []string) bool {
 	}
 	prefix := args[:len(args)-7]
 	switch {
+	case len(prefix) == 5 && prefix[0] == "s3api" && prefix[1] == "head-object" && prefix[2] == "--bucket" && validS3Bucket(prefix[3]):
+		key, ok := strings.CutPrefix(prefix[4], "--key=")
+		return ok && key != "" && validS3Key(key)
+	case len(prefix) == 9 && prefix[0] == "s3api" && prefix[1] == "list-objects-v2" && prefix[2] == "--bucket" && validS3Bucket(prefix[3]) && prefix[4] == "--delimiter" && prefix[5] == "/" && prefix[7] == "--max-keys=1" && prefix[8] == "--no-paginate":
+		key, ok := strings.CutPrefix(prefix[6], "--prefix=")
+		return ok && validS3Key(key)
+	case len(prefix) == 7 && prefix[0] == "s3api" && prefix[1] == "get-object" && prefix[2] == "--bucket" && validS3Bucket(prefix[3]) && validS3RangeArg(prefix[5]):
+		key, ok := strings.CutPrefix(prefix[4], "--key=")
+		name := filepath.Base(prefix[6])
+		return ok && key != "" && validS3Key(key) && filepath.Dir(prefix[6]) == filepath.Clean(os.TempDir()) && strings.HasPrefix(name, "datatree-s3-range-")
 	case len(prefix) == 5 && prefix[0] == "s3" && prefix[1] == "cp" && prefix[3] == "-" && prefix[4] == "--only-show-errors" && strings.HasPrefix(prefix[2], "s3://"):
 		bucket, key, found := strings.Cut(strings.TrimPrefix(prefix[2], "s3://"), "/")
 		return found && validS3Bucket(bucket) && key != "" && validS3Key(key)
@@ -80,6 +114,10 @@ func listS3Objects(config awsConfig, state mountState) ([]driverlib.Resource, ma
 		return nil, nil, err
 	default:
 	}
+	return s3ListingResources(state, out)
+}
+
+func s3ListingResources(state mountState, out []byte) ([]driverlib.Resource, map[string][]byte, error) {
 	var response struct {
 		Contents []struct {
 			Key  string

@@ -216,7 +216,7 @@ func renderPreviewLines(state *TUIState, width int, height int) []string {
 		if srcIdx < len(rawLines) {
 			line := strings.ReplaceAll(rawLines[srcIdx], "\r", "")
 			line = strings.ReplaceAll(line, "\t", "    ")
-			if state.previewKind == "error" {
+			if state.previewKind == "error" || state.previewKind == "range" {
 				lines[i] = padMessage(line, width)
 			} else if state.previewKind == "directory" && strings.HasPrefix(line, ansiFgBrightRed) {
 				lines[i] = line

@@ -137,7 +137,7 @@ func startBackgroundExpand(store *Store, node *TUINode, driverOverride string, e
 	}(node, driverOverride)
 }
 
-func startBackgroundPreview(ctx context.Context, store *Store, node *TUINode, reqID int64, sixel bool, maxCols int, maxRows int, eventChan chan<- TUIEvent) {
+func startBackgroundPreview(ctx context.Context, store *Store, node *TUINode, reqID int64, sixel bool, maxCols int, maxRows int, window previewWindow, eventChan chan<- TUIEvent) {
 	go func(previewCtx context.Context, n *TUINode, rID int64) {
 		defer func() {
 			if r := recover(); r != nil {
@@ -230,7 +230,18 @@ func startBackgroundPreview(ctx context.Context, store *Store, node *TUINode, re
 
 		var data []byte
 		var err error
-		if localPath, ok := resolveLocalFilePath(store, n.Handle); ok {
+		remote := isS3Preview(store, n)
+		if remote {
+			if n.Size >= 0 {
+				window.length = min(window.length, max(0, n.Size-window.offset))
+			}
+			if window.length > 0 {
+				data, err = store.serveChildRange(n.Handle, window.offset, window.length)
+				if err == nil && n.Size >= 0 && int64(len(data)) != window.length {
+					err = fmt.Errorf("expected %d bytes at offset %d in a %d-byte S3 object, received %d", window.length, window.offset, n.Size, len(data))
+				}
+			}
+		} else if localPath, ok := resolveLocalFilePath(store, n.Handle); ok {
 			data, err = readFileCancellable(previewCtx, localPath, readLimit)
 		} else if store != nil {
 			data, err = store.serveChildRange(n.Handle, 0, readLimit)
@@ -268,6 +279,15 @@ func startBackgroundPreview(ctx context.Context, store *Store, node *TUINode, re
 			// Data successfully read
 		}
 
+		if remote && len(data) > 0 && (window.offset > 0 || n.Size < 0 || int64(len(data)) < n.Size) {
+			window, data = window.completeRunes(data)
+			kind, text := "range", string(data)
+			if !isPlausiblyText(data) {
+				kind, text = formatContentPreview(data, n.Kind, n.Size)
+			}
+			eventChan <- TUIEvent{Type: "preview_loaded", ReqID: rID, NodeID: n.ID, PreviewKind: kind, PreviewText: text, Window: window}
+			return
+		}
 		if isImageKind(n.Kind, n.Name) {
 			img, imgFmt, decodeErr := decodeImageBytesWithContext(previewCtx, data)
 			if previewCtx.Err() != nil {
@@ -377,7 +397,12 @@ func startBackgroundTUIPath(ctx context.Context, store *Store, target tuiStartPa
 			}
 		}()
 
-		resources, err := loadTUIPathRoot(store, target.root)
+		resources, err := loadTUIPathRoot(store, &target)
+		if err != nil && isS3URL(target.root) {
+			nodes := buildTUINodesFromResources([]Resource{{Name: err.Error(), Kind: "error"}}, "")
+			eventChan <- TUIEvent{Type: "root_loaded", RootTarget: target.root, PathNodes: nodes, NodeID: nodes[0].ID, Error: err.Error(), DoneWorker: true}
+			return
+		}
 		if err != nil {
 			eventChan <- TUIEvent{
 				Type:       "node_failed",
